@@ -150,7 +150,7 @@ export const useTokenStore = defineStore("tokens", () => {
   // 见 2026-11-02 一键竞技场事故）。现在任何命令/刷新命中服务器限流
   // （400340 / 400312 / 200400「操作太快」/ 429 / 限流文案…）→
   //   · 立即弹出【全局唯一】的限流弹窗（提示用户「如方便请换 IP 立刻解除限流」）；
-  //   · 按【可调间隔】（默认 60 秒，批量页设置「限流重试间隔」）重试；重试总上限
+  //   · 按【可调间隔】（默认 20 秒，批量页设置「限流重试间隔」）重试；重试总上限
   //     15 分钟（游戏内冷却最长不超 15 分钟，爬塔极长也在内），到点放弃按失败处理；
   //   · 重试成功 → 自动关窗，继续执行；
   //   · 用户点「已更换 IP，立即重试」→ 重建 WS + 唤醒所有等待者立即重试（不等间隔）；
@@ -332,7 +332,7 @@ export const useTokenStore = defineStore("tokens", () => {
     );
     for (let i = 0; i < batches.length; i += 1) {
       const batch = batches[i];
-      // 只从全局队列摘掉本批，其余继续按各自的 60s 间隔等待
+      // 只从全局队列摘掉本批，其余继续按各自的可调间隔等待
       rateLimitRetryWaiters = rateLimitRetryWaiters.filter(
         (w) => !batch.includes(w),
       );
@@ -747,7 +747,7 @@ export const useTokenStore = defineStore("tokens", () => {
 
   // Token 刷新（统一限流等待版，master 2026-11-03 口径）：
   // 刷新失败若是限流 / 连接类错误（切 IP 过程中的瞬断是常态），进入全局限流等待：
-  // 弹窗提示换 IP + 按可调间隔（默认 60s）重试；用户点「已更换 IP，立即重试」
+  // 弹窗提示换 IP + 按可调间隔（默认 20s）重试；用户点「已更换 IP，立即重试」
   // 会唤醒本等待立即重试；用户点「放弃」/任务停止 → 抛 RATE_LIMIT_ABORTED 路径按失败返回。
   // 只有明确判死的错误（无刷新来源 / 无 BIN / 服务器明确拒绝）才立即返回 retryable=false。
   const attemptTokenRefreshWithResult = async (
@@ -853,7 +853,7 @@ export const useTokenStore = defineStore("tokens", () => {
         code: null,
       });
       // 间隔加 ±10% 抖动：多线程同时进入等待时避免同一瞬间集体重试（波状冲击）。
-      // master 口径（2026-11-03）：严格等同一可调间隔（默认 60s）重试，与普通限流一致。
+      // master 口径（2026-11-03）：严格等同一可调间隔（默认 20s）重试，与普通限流一致。
       const delayMs = Math.round(
         getRateLimitRetryMs() * (0.9 + Math.random() * 0.2),
       );
@@ -1687,7 +1687,7 @@ export const useTokenStore = defineStore("tokens", () => {
         return result;
       } catch (error: any) {
         // 服务器限流（400340 / 200400 操作太快 / 400312 / 429…）：
-        // 立即弹【全局唯一】限流窗提示换 IP，按可调间隔（默认 60s）重试直到成功
+        // 立即弹【全局唯一】限流窗提示换 IP，按可调间隔（默认 20s）重试直到成功
         if (!isRateLimitError(error)) {
           // 特殊日志：fight_starttower 错误
           if (cmd === "fight_starttower") {

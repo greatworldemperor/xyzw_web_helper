@@ -4381,7 +4381,7 @@
         </p>
         <p style="margin-top: 12px; color: #d05050">
           如方便，请断网重连或切换 VPN 更换 IP，即可立刻解除限流；后台会按「限流重试间隔」（默认
-          60 秒，可在批量设置里调）自动重试，最多等 15 分钟，成功后弹窗自动关闭。
+          20 秒，可在批量设置里调 5~600 秒）自动重试，最多等 15 分钟，成功后弹窗自动关闭。
         </p>
         <p style="margin-top: 8px; color: #d05050">
           限流按 IP 计：批量任务已全局暂停取新号，冷却结束后自动错峰恢复，不会在配额刚回来时
@@ -5958,13 +5958,14 @@ const LEGACY_DELAY_DEFAULTS = {
   battleDelay: 500,
 };
 
-// 限流重试间隔（秒，master 2026-11-03 口径）：默认 60s —— 切 IP 需要时间，
-// 切换过程有短暂断网，间隔太短（5~10s）会把「切 IP 中的瞬断」误判成连接失败。
-// 自动跑批（人不在场）时可以把间隔调短避免浪费。独立 localStorage 键
-// rateLimitRetrySec，helperTaskRunner.getRateLimitRetryMs() 全局读取。
+// 限流重试间隔（秒，master 2026-11-09 口径）：默认 20s（原 60s 停顿太长）。
+// 面板可实时调 5~600；太短（5~10s）会在服务端 IP 冷却没过时反复打无效帧，
+// 也可能把「切 IP 中的瞬断」误判成连接失败，往下试时看日志是否一次重试就成功。
+// 独立 localStorage 键 rateLimitRetrySec，helperTaskRunner.getRateLimitRetryMs()
+// 全局读取；帧级重试与 IP 闸门冷却共用此值。
 const rateLimitRetrySec = ref(Math.round(getRateLimitRetryMs() / 1000));
 const saveRateLimitRetrySec = (value) => {
-  const sec = Math.min(600, Math.max(5, Math.trunc(Number(value) || 60)));
+  const sec = Math.min(600, Math.max(5, Math.trunc(Number(value) || 20)));
   rateLimitRetrySec.value = sec;
   try {
     localStorage.setItem("rateLimitRetrySec", String(sec));
@@ -8866,7 +8867,7 @@ const refreshTokenUntilSuccess = async (
       throw new Error(`Token自动刷新失败，无法建立连接: ${result?.reason || "未知错误"}`);
     }
 
-    // 限流重试间隔统一走可调参数（默认 60s，master 2026-11-03 口径）：
+    // 限流重试间隔统一走可调参数（默认 20s，master 2026-11-03 口径）：
     // 正常情况下 attemptTokenRefreshWithResult 内部已吸收限流等待，这里只是兜底。
     addLog({
       time: new Date().toLocaleTimeString(),
@@ -10277,7 +10278,7 @@ const runFlexibleTemplate = async (rawTemplate) => {
 
   try {
     // 🔴 2026-11-08 收菜批量卡顿修复：原来按 maxActive 切固定批次 + Promise.all，
-    //    一个账号撞 200350 进 60s 限流等待，整批 9 个槽位和后面所有账号全部陪等。
+    //    一个账号撞 200350 进 限流等待，整批 9 个槽位和后面所有账号全部陪等。
     //    改成有界并发工作队列：一个账号跑完立刻关连接、释放槽位、取下一个账号；
     //    撞限流的账号只占住 1 个 worker，其余 worker 持续推进。
     const runOneToken = async (tokenId) => {
@@ -10599,7 +10600,7 @@ const startBatch = async () => {
   );
 
   // 🔴 2026-11-08：有界并发工作队列替代「固定批次 + Promise.all」。
-  // 一个账号卡在 60s 限流等待时，其余 worker 继续推进后续账号，不再等整批结束。
+  // 一个账号卡在 限流等待时，其余 worker 继续推进后续账号，不再等整批结束。
   // runToken 自己负责 acquire / 在 finally 里 release，跑完一个立刻让出槽位。
   await runWithBoundedConcurrency(batchTokenIds, batchSize, runToken, {
     shouldStop: () => shouldStop.value,

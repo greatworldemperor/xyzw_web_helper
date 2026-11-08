@@ -4,17 +4,19 @@ export const HELPER_COMMAND_TIMEOUT_MS = 5000;
 export const HELPER_RETRY_DELAY_MS = 1000;
 export const HELPER_MAX_RETRIES = 2;
 
-// 统一限流重试口径（2026-09-28 master 口径，2026-11-03 修订）：
-//   命中服务器限流 → 按可调间隔（默认 60 秒）重试，不再设次数上限（持续重试到成功为止）。
+// 统一限流重试口径（2026-09-28 master 口径，2026-11-03 / 11-09 修订）：
+//   命中服务器限流 → 按可调间隔（默认 20 秒）重试，不再设次数上限（持续重试到成功为止）。
 //   400340 的弹窗/自动关窗由 tokenStore 统一控制器负责，这里只是兜底的间隔与上限。
 export const RATE_LIMIT_MAX_RETRIES = Infinity;
 
-// ===== 限流重试间隔（可调，master 2026-11-03 口径）=====
-// 默认 60s：切 IP 需要时间，切换过程有短暂断网，间隔太短（5~10s）会把
-// 「切 IP 中的瞬断」误判成连接失败引发新问题。批量页设置面板可调
-// （自动跑批、人不在场时可调短避免浪费）。localStorage 键 = rateLimitRetrySec，
+// ===== 限流重试间隔（可调，master 2026-11-09 口径）=====
+// 默认 20s：60s 停顿太长（批量收菜撞一次 200350 就整批静默一分钟，2026-11-09
+// 01:41 首跑实测），master 要求调短；20s 既明显缩短停顿，又留了服务端 IP 冷却
+// 的余量，避免 5~10s 那种「切 IP 瞬断被误判成连接失败」的密集重试。
+// 批量页设置面板可调（想更快就往下试，5~600 秒）。localStorage 键 = rateLimitRetrySec，
 // 单位秒，夹紧 5~600；node 测试环境无 localStorage → 用默认值。
-export const RATE_LIMIT_RETRY_DEFAULT_MS = 60000;
+// ⚠️ 两层等待共用此值：tokenStore.sendMessageWithPromise 的帧级重试 + IP 闸门冷却。
+export const RATE_LIMIT_RETRY_DEFAULT_MS = 20000;
 
 export const getRateLimitRetryMs = () => {
   try {
@@ -221,7 +223,7 @@ export function classifyArenaError(error) {
  *
  * send() 发送 arena_startarea；返回 "ok" 表示入场成功，"skipped" 表示被 200020 拒绝、
  * 调用方应立即跳过该账号本轮（恢复阵容、标 completed、释放槽位）。
- * 限流按 getRateLimitRetryMs()（默认 60s）最多重试 maxRateLimitRetries 次；
+ * 限流按 getRateLimitRetryMs()（默认 20s）最多重试 maxRateLimitRetries 次；
  * 其它错误原样抛出，由调用方标 failed。shouldStop 命中时不再等待，直接抛。
  */
 export async function enterArena({
@@ -272,7 +274,7 @@ export async function runWithRateLimitRetry({
   shouldRetry = isRateLimitError,
   onRetry,
 }) {
-  // 未显式传间隔时读可调参数（默认 60s，见 getRateLimitRetryMs）
+  // 未显式传间隔时读可调参数（默认 20s，见 getRateLimitRetryMs）
   const delayMs =
     Number(retryDelayMs) > 0 ? Number(retryDelayMs) : getRateLimitRetryMs();
   // Infinity 表示不限次数（持续重试到成功为止）

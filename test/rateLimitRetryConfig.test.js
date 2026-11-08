@@ -11,9 +11,9 @@ import {
 } from "../src/utils/helperTaskRunner.js";
 
 // node 测试环境没有 localStorage ⇒ 恒为默认值
-test("getRateLimitRetryMs: 无 localStorage 环境返回默认 60s", () => {
+test("getRateLimitRetryMs: 无 localStorage 环境返回默认 20s", () => {
   assert.equal(getRateLimitRetryMs(), RATE_LIMIT_RETRY_DEFAULT_MS);
-  assert.equal(getRateLimitRetryMs(), 60000);
+  assert.equal(getRateLimitRetryMs(), 20000);
 });
 
 test("getRateLimitRetryMs: localStorage 配置被读取并夹紧 5~600 秒", () => {
@@ -35,9 +35,9 @@ test("getRateLimitRetryMs: localStorage 配置被读取并夹紧 5~600 秒", () 
     assert.equal(getRateLimitRetryMs(), 600000);
     // 非法值 → 默认
     store.set("rateLimitRetrySec", "abc");
-    assert.equal(getRateLimitRetryMs(), 60000);
+    assert.equal(getRateLimitRetryMs(), 20000);
     store.set("rateLimitRetrySec", "-5");
-    assert.equal(getRateLimitRetryMs(), 60000);
+    assert.equal(getRateLimitRetryMs(), 20000);
   } finally {
     delete globalThis.localStorage;
   }

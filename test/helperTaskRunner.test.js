@@ -74,7 +74,7 @@ test("exhausted 400340 retries are not retried by outer rate-limit wrappers", as
   assert.equal(sleeps, 0);
 });
 
-test("runWithRateLimitRetry waits the unified 60s default interval for throttling and retries", async () => {
+test("runWithRateLimitRetry waits the unified 20s default interval for throttling and retries", async () => {
   const events = [];
   let attempts = 0;
 
@@ -90,8 +90,8 @@ test("runWithRateLimitRetry waits the unified 60s default interval for throttlin
   });
 
   assert.equal(attempts, 2);
-  // 2026-11-03 master 口径：默认间隔 5s → 60s（可调，见 getRateLimitRetryMs）
-  assert.deepEqual(events, [60000]);
+  // 2026-11-09 master 口径：默认间隔 60s → 20s（可调，见 getRateLimitRetryMs）
+  assert.deepEqual(events, [20000]);
 });
 
 test("runWithRateLimitRetry retries without an upper bound by default", async () => {
@@ -112,7 +112,7 @@ test("runWithRateLimitRetry retries without an upper bound by default", async ()
   assert.equal(result, "ok");
   assert.equal(attempts, 151);
   assert.equal(events.length, 150);
-  assert.ok(events.every((ms) => ms === 60000));
+  assert.ok(events.every((ms) => ms === 20000));
 });
 
 test("runWithRateLimitRetry does not retry non-throttling errors", async () => {
@@ -153,7 +153,7 @@ test("runWithRateLimitRetry supports operation-specific retry errors", async () 
   });
 
   assert.equal(attempts, 2);
-  assert.deepEqual(events, [60000]);
+  assert.deepEqual(events, [20000]);
 });
 
 test("runWithRateLimitRetry stops after the configured retry limit", async () => {
