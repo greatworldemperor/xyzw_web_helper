@@ -22,9 +22,12 @@ import {
   getRateLimitRetryMs,
   isRateLimitError,
   isRetryableRefreshError,
+  RATE_LIMIT_RESUME_PLAN,
+  splitRateLimitResumeBatches,
 } from "@/utils/helperTaskRunner";
 import { emitPlus, $emit } from "./events/index.js";
 import router from "@/router";
+import { ipRateLimitGate } from "@/utils/batch/ipRateLimitGate.js";
 
 const { getArrayBuffer, storeArrayBuffer, deleteArrayBuffer, clearAll } =
   useIndexedDB();
@@ -181,6 +184,18 @@ export const useTokenStore = defineStore("tokens", () => {
       retryCount: info.retryCount ?? prev?.retryCount ?? 0,
       code: info.code ?? prev?.code ?? null,
     };
+
+    // 🔴 2026-11-09：限流按 IP 计，不按账号。任一账号撞限流就全局关闸，
+    //    让批量调度停止取新号 / 停止建连，避免继续往同一个配额窗口塞登录帧
+    //    （旧 worker pool 会这么做，等于自己延长限流）。冷却期内重复触发不延长。
+    if (ipRateLimitGate.trip(info.code ?? info.cmd ?? "")) {
+      const state = ipRateLimitGate.getState();
+      wsLogger.warn(
+        `🚦 [IP 闸门] 检测到 IP 级限流，全局暂停取新号 ${Math.round(
+          getRateLimitRetryMs() / 1000,
+        )}s；开闸后按 ${state.staggerMs}ms 全局错峰放行（触发: ${info.cmd}）`,
+      );
+    }
   };
 
   // 重试成功 / 限流解除 → 关闭弹窗
@@ -238,36 +253,100 @@ export const useTokenStore = defineStore("tokens", () => {
 
   // 用户点「已换 IP，立即重试」：
   // ① 断网换 IP 后所有 WS 已失效，必须先重建连接；
-  // ② 唤醒所有等待者（命令级限流 + Token 刷新限流重试）立即重试。
+  // ② 唤醒等待者（命令级限流 + Token 刷新限流重试）立即重试。
+  //
+  // 🔴 2026-11-08 收菜批量卡顿实锤修复：旧实现用 Promise.all 在【同一毫秒】重建
+  //    全部连接，且直接复用 gameToken.token / gameToken.wsUrl —— 后者内嵌【旧
+  //    roleToken】。结果换 IP 后一波 9 连登录立刻再撞 200350（抓包 23:37:32.949
+  //    九条 ws.connect 时间戳相同、wsUrl 与首次完全一致），3 秒后 9 个
+  //    role_getroleinfo 全灭。现在：强制刷 token → 逐个错峰重建 → 只唤醒
+  //    「点击那一刻」的等待者且分批放行。
   const resumeAfterRateLimit = async () => {
     const existingTokenIds = Object.keys(wsConnections.value);
+    // 快照：重建期间新入队的等待者（被定时器唤醒后又撞限流重新排队的）不在本轮
+    // 唤醒范围，否则会形成「唤醒 → 撞限流 → 再入队 → 再唤醒」的紧密循环。
+    const waitersSnapshot = [...rateLimitRetryWaiters];
+    const plan = RATE_LIMIT_RESUME_PLAN;
+
     wsLogger.info(
-      `🚦 [限流重试] 用户确认已换 IP，正在为 ${existingTokenIds.length} 个 token 重建 WebSocket 连接...`,
+      `🚦 [限流重试] 用户确认已换 IP，正在为 ${existingTokenIds.length} 个 token 逐个刷新并错峰重建 WebSocket（间隔 ${plan.staggerMs}ms）...`,
     );
 
-    await Promise.all(
-      existingTokenIds.map(async (tokenId) => {
-        const gameToken = gameTokens.value.find((t) => t.id === tokenId);
-        if (!gameToken) return;
-        try {
-          await createWebSocketConnection(
-            tokenId,
-            gameToken.token,
-            gameToken.wsUrl || null,
-          );
-        } catch (e) {
-          wsLogger.error(
-            `[限流重试] 重建连接失败 ${tokenId}:`,
-            e?.message || e,
-          );
+    for (let i = 0; i < existingTokenIds.length; i += 1) {
+      if (i > 0) {
+        await new Promise((r) => setTimeout(r, plan.staggerMs));
+      }
+      const tokenId = existingTokenIds[i];
+      const gameToken = gameTokens.value.find((t) => t.id === tokenId);
+      if (!gameToken) continue;
+
+      let effectiveToken = gameToken.token;
+      let customWsUrl = gameToken.wsUrl || null;
+      // 保存的 wsUrl 往往内嵌旧 roleToken（agent?p={"roleToken":...}），
+      // 换 IP 后继续复用必然被服务端判「登录异常」。用户手填的代理 URL
+      // 不含 roleToken，要原样保留，不能误删。
+      // 🔴 无论后面刷新成不成功都要先作废：刷新失败时若还拿旧 wsUrl 建连，
+      //    等于换 IP 白换；置 null 后 createWebSocketConnection 至少会走
+      //    「现算 URL + 内部按需刷新」兜底。
+      const embeddedRoleToken = customWsUrl?.includes("roleToken") ?? false;
+      if (embeddedRoleToken) {
+        customWsUrl = null;
+        updateToken(tokenId, { wsUrl: null });
+      }
+
+      try {
+        if (hasTokenRefreshSource(gameToken)) {
+          const refreshed = await resolveRefreshedToken(gameToken);
+          if (validateEncryptedToken(refreshed)) {
+            effectiveToken = refreshed;
+            updateToken(tokenId, { token: refreshed });
+            wsLogger.info(`🚦 [限流重试] 已刷新 roleToken [${tokenId}]`);
+          }
         }
-      }),
-    );
+      } catch (e: any) {
+        // 刷新失败（例如 authuser 仍在限流）：不阻断本次重建，
+        // createWebSocketConnection 内部还有「按需刷新」兜底。
+        wsLogger.warn(
+          `🚦 [限流重试] 刷新 roleToken 失败 [${tokenId}]，沿用现有 token 重建: ${e?.message || e}`,
+        );
+      }
+
+      try {
+        await createWebSocketConnection(tokenId, effectiveToken, customWsUrl);
+      } catch (e: any) {
+        wsLogger.error(
+          `🚦 [限流重试] 重建连接失败 [${tokenId}]: ${e?.message || e}`,
+        );
+      }
+    }
 
     // 给连接建立、心跳同步留一点缓冲
-    await new Promise((r) => setTimeout(r, 3000));
-    wsLogger.info("🚦 [限流重试] WebSocket 重建完成，立即重试当前命令");
-    flushRateLimitWaiters("wake");
+    await new Promise((r) => setTimeout(r, plan.settleMs));
+
+    const batches = splitRateLimitResumeBatches(
+      waitersSnapshot,
+      plan.wakeBatchSize,
+    );
+    wsLogger.info(
+      `🚦 [限流重试] WebSocket 重建完成，分 ${batches.length} 批唤醒 ${waitersSnapshot.length} 个等待命令（每批最多 ${plan.wakeBatchSize} 个）`,
+    );
+    for (let i = 0; i < batches.length; i += 1) {
+      const batch = batches[i];
+      // 只从全局队列摘掉本批，其余继续按各自的 60s 间隔等待
+      rateLimitRetryWaiters = rateLimitRetryWaiters.filter(
+        (w) => !batch.includes(w),
+      );
+      batch.forEach((w) => w("wake"));
+      if (i < batches.length - 1) {
+        await new Promise((r) => setTimeout(r, plan.wakeGapMs));
+      }
+    }
+
+    // 先唤醒当前等待的命令，再开闸让批量调度取新号 —— 两波登录帧不要挤在一起。
+    ipRateLimitGate.resume();
+    wsLogger.info(
+      "🚦 [IP 闸门] 用户已换 IP，闸门立即打开，后续账号按全局错峰节奏放行",
+    );
   };
 
   // 任务被停止 / 页面卸载：终止所有正在等待的限流重试
@@ -282,6 +361,9 @@ export const useTokenStore = defineStore("tokens", () => {
       "🚦 [限流] 用户点击「放弃」，终止本次限流等待，相关命令按失败处理",
     );
     abortRateLimitRetry();
+    // 用户主动「不等了」→ 开闸让批量调度继续取号，否则 worker 会白等一整个冷却。
+    // nextSlot 仍保留全局错峰，不会立刻又打出一波登录（可能再撞，撞了会重新关闸）。
+    ipRateLimitGate.resume();
   };
 
   // 游戏数据存储
@@ -2405,7 +2487,7 @@ export const useTokenStore = defineStore("tokens", () => {
     cleanupInvalidTokens,
 
     // 统一限流控制（UI 层订阅 rateLimitPauseInfo 弹窗提示用户换 IP）
-    // resumeAfterRateLimit：用户点「已换 IP，立即重试」→ 重建 WS + 唤醒全部等待者（命令级 + Token 刷新）立即重试
+    // resumeAfterRateLimit：用户点「已换 IP，立即重试」→ 刷 token + 错峰重建 WS + 分批唤醒等待者（命令级 + Token 刷新）
     // abortRateLimitRetry：任务停止 / 页面卸载 → 终止等待中的重试
     // abandonRateLimitRetry：用户点弹窗「放弃」→ 终止本次限流等待
     rateLimitPauseInfo,

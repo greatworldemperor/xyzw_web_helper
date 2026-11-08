@@ -27,6 +27,41 @@ export const getRateLimitRetryMs = () => {
   }
 };
 
+// ===== 切 IP 恢复的错峰节奏（2026-11-08 收菜批量卡顿实锤修复）=====
+// 事故复盘：`resumeAfterRateLimit` 曾用 Promise.all 在【同一毫秒】重建全部 WS，
+// 并复用旧 roleToken / 旧 wsUrl（日志里 23:37:32.949 九条 ws.connect 时间戳相同、
+// wsUrl 与首次完全一致），等于在新 IP 上瞬间又打一波 9 连登录 → 3 秒后
+// 9 个 role_getroleinfo 全部再撞 200350「登录异常」，换 IP 白换。
+// 修法：刷 token → 逐个错峰重建 → 快照等待者分批唤醒，避免「波状冲击」。
+export const RATE_LIMIT_RESUME_PLAN = {
+  /** 每个账号「刷新 token → 建连」之间的错峰间隔（ms） */
+  staggerMs: 150,
+  /** 每批唤醒的等待命令数（避免 9 个命令同一瞬间齐发） */
+  wakeBatchSize: 3,
+  /** 唤醒批与批之间的间隔（ms） */
+  wakeGapMs: 250,
+  /** 连接重建完成后留给握手 / 心跳同步的缓冲（ms） */
+  settleMs: 3000,
+};
+
+/**
+ * 把「点击换 IP 那一刻」的等待者按 wakeBatchSize 切成若干批。
+ * 纯函数，便于单测；也保证只唤醒快照内的等待者，
+ * 不会把「刚被唤醒又撞限流、重新入队」的命令反复唤醒成紧密循环。
+ */
+export const splitRateLimitResumeBatches = (
+  items,
+  batchSize = RATE_LIMIT_RESUME_PLAN.wakeBatchSize,
+) => {
+  const list = Array.from(items ?? []);
+  const size = Math.max(1, Math.trunc(Number(batchSize) || 1));
+  const batches = [];
+  for (let i = 0; i < list.length; i += size) {
+    batches.push(list.slice(i, i + size));
+  }
+  return batches;
+};
+
 // 统一连接类错误重试口径（2026-09-29 master 口径扩展）：
 //   「除了 token 明确无效、服务器明确拒绝（业务错误码），其余连接失败类型
 //   —— 无响应（超时）、断连、断网 —— 都应该重试，不应判死账号」。

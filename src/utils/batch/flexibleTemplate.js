@@ -456,3 +456,67 @@ export const createSharedConnectionCoordinator = ({
     cleanup,
   };
 };
+
+/**
+ * 有界并发工作队列（2026-11-08 收菜批量卡顿修复）。
+ *
+ * 旧模型：按 maxActive 切固定批次，每批 `Promise.all` 必须全部结束才换下一批。
+ * 一个账号撞 200350 进 60s 限流等待，整批 9 个槽位和后面 142 个账号全部陪等，
+ * 151 个账号被放大成「批数 × 60s」（实测第一批 67s、第二批 158s，而收菜本身
+ * 每个号不到 2 秒）。
+ *
+ * 新模型：N 个 worker 从共享队列取号，一个号跑完立刻取下一个，没有批次屏障。
+ * 非限流时，长尾账号不再拖累跑得快的账号。
+ *
+ * 🔴 2026-11-09 修正：限流按 IP 计，不按账号，所以「其余 worker 继续推进」
+ *    在撞限流时反而是坏事 —— 会往同一个配额窗口继续塞登录帧。因此补上
+ *    beforeNext 钩子，由调用方注入【全局闸门】：任一账号撞限流就一起停取号，
+ *    统一冷却后再全局错峰放行。
+ *
+ * worker 抛错不会打断其他 worker（收集到 failures 返回），由调用方决定记失败清单
+ * 还是延后补跑 —— 刻意不在这里自动重跑，避免收菜类命令被重复执行。
+ */
+export const runWithBoundedConcurrency = async (
+  items,
+  limit,
+  worker,
+  { shouldStop, onError, beforeNext } = {},
+) => {
+  const queue = Array.from(items ?? []);
+  const requested = Math.max(1, Math.trunc(Number(limit) || 1));
+  const size = Math.min(requested, queue.length || 1);
+  const failures = [];
+
+  const runners = Array.from({ length: size }, async () => {
+    while (queue.length > 0) {
+      if (shouldStop?.()) return;
+      // 取号前过闸门：等待 IP 冷却 + 抢占一个全局错峰放行时刻。
+      // 返回 false（shouldStop 命中）或抛错就结束本 worker，不空转。
+      if (beforeNext) {
+        try {
+          const proceed = await beforeNext();
+          if (proceed === false) return;
+        } catch (error) {
+          failures.push({ item: null, error });
+          return;
+        }
+      }
+      // 等待期间可能已被别的 worker 取空 / 用户点了停止
+      if (shouldStop?.() || queue.length === 0) return;
+      const item = queue.shift();
+      try {
+        await worker(item);
+      } catch (error) {
+        failures.push({ item, error });
+        try {
+          onError?.(item, error);
+        } catch {
+          /* 记日志失败不影响调度 */
+        }
+      }
+    }
+  });
+
+  await Promise.all(runners);
+  return failures;
+};

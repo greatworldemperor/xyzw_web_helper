@@ -7,6 +7,7 @@ import {
   flexibleTasks,
   normalizeFlexibleTemplate,
   parseFlexibleTemplates,
+  runWithBoundedConcurrency,
 } from "../src/utils/batch/flexibleTemplate.js";
 import {
   defaultSkinChallengeTargets,
@@ -336,4 +337,133 @@ test("a failed connection releases its slot and can be retried", async () => {
     "close:role-1",
     "release:role-1",
   ]);
+});
+
+// ===== 有界并发工作队列（2026-11-08 收菜批量卡顿修复）=====
+
+test("runWithBoundedConcurrency: 一个卡住的账号不再阻塞其余账号", async () => {
+  let releaseStuck;
+  const stuckGate = new Promise((resolve) => {
+    releaseStuck = resolve;
+  });
+  const done = [];
+  let running = 0;
+  let maxRunning = 0;
+
+  const promise = runWithBoundedConcurrency(
+    ["stuck", "a", "b", "c", "d"],
+    2,
+    async (item) => {
+      running += 1;
+      maxRunning = Math.max(maxRunning, running);
+      if (item === "stuck") await stuckGate;
+      done.push(item);
+      running -= 1;
+    },
+  );
+
+  // 旧「固定批次 + Promise.all」模型下，stuck 会让 a 陪等整轮；
+  // 新模型里另一个 worker 会把 a/b/c/d 全部推完。
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(done, ["a", "b", "c", "d"]);
+  assert.equal(running, 1, "只剩卡住的那个账号还在跑");
+
+  releaseStuck();
+  await promise;
+
+  assert.equal(maxRunning, 2, "并发不超过上限");
+  assert.ok(done.includes("stuck"));
+});
+
+test("runWithBoundedConcurrency: 并发上限、空队列与 limit 夹紧", async () => {
+  assert.deepEqual(await runWithBoundedConcurrency([], 3, async () => {}), []);
+
+  let running = 0;
+  let maxRunning = 0;
+  const seen = [];
+  await runWithBoundedConcurrency([1, 2, 3, 4, 5], 3, async (item) => {
+    running += 1;
+    maxRunning = Math.max(maxRunning, running);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    seen.push(item);
+    running -= 1;
+  });
+  assert.equal(maxRunning, 3);
+  assert.deepEqual([...seen].sort(), [1, 2, 3, 4, 5]);
+
+  // limit 非法值 → 夹紧到至少 1，不会创建 0 个 worker 导致任务被跳过
+  const zeroSeen = [];
+  await runWithBoundedConcurrency(["x"], 0, async (item) => zeroSeen.push(item));
+  assert.deepEqual(zeroSeen, ["x"]);
+});
+
+test("runWithBoundedConcurrency: worker 抛错不影响其他账号，并回传失败清单", async () => {
+  const seen = [];
+  const failures = await runWithBoundedConcurrency(
+    ["ok-1", "bad", "ok-2", "ok-3"],
+    2,
+    async (item) => {
+      if (item === "bad") throw new Error("boom");
+      seen.push(item);
+    },
+  );
+
+  assert.deepEqual([...seen].sort(), ["ok-1", "ok-2", "ok-3"]);
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0].item, "bad");
+  assert.match(failures[0].error.message, /boom/);
+});
+
+test("runWithBoundedConcurrency: shouldStop 命中后不再取剩余账号", async () => {
+  const seen = [];
+  let stopped = false;
+  await runWithBoundedConcurrency(
+    ["a", "b", "c", "d"],
+    1,
+    async (item) => {
+      seen.push(item);
+      if (item === "b") stopped = true;
+    },
+    { shouldStop: () => stopped },
+  );
+
+  assert.deepEqual(seen, ["a", "b"]);
+});
+
+test("runWithBoundedConcurrency: beforeNext 每次取号前执行，返回 false 即停止", async () => {
+  const seen = [];
+  let calls = 0;
+  await runWithBoundedConcurrency(
+    ["a", "b", "c", "d"],
+    2,
+    async (item) => {
+      seen.push(item);
+    },
+    {
+      beforeNext: async () => {
+        calls += 1;
+        return calls <= 2;
+      },
+    },
+  );
+
+  assert.equal(seen.length, 2, "第三次取号前关闸，后面两个账号不再启动");
+  assert.ok(calls >= 3);
+});
+
+test("runWithBoundedConcurrency: beforeNext 抛错被隔离，不会让调度 reject", async () => {
+  const failures = await runWithBoundedConcurrency(
+    ["a", "b"],
+    2,
+    async () => {},
+    {
+      beforeNext: async () => {
+        throw new Error("gate down");
+      },
+    },
+  );
+
+  assert.equal(failures.length, 2);
+  assert.equal(failures[0].item, null);
+  assert.match(failures[0].error.message, /gate down/);
 });

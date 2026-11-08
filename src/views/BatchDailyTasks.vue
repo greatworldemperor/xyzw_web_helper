@@ -3829,6 +3829,25 @@
                   align-items: center;
                 "
               >
+                <label class="setting-label">登录错峰间隔(ms)</label>
+                <n-input-number
+                  v-model:value="loginStaggerMs"
+                  :min="50"
+                  :max="5000"
+                  :step="50"
+                  size="small"
+                  style="width: 100px"
+                  @update:value="saveLoginStaggerMs"
+                />
+              </div>
+              <div
+                class="setting-item"
+                style="
+                  flex-direction: row;
+                  justify-content: space-between;
+                  align-items: center;
+                "
+              >
                 <label class="setting-label">重连等待(ms)</label>
                 <n-input-number
                   v-model:value="batchSettings.reconnectDelay"
@@ -4361,8 +4380,12 @@
           <span style="font-family: monospace">{{ rateLimitPauseInfo?.cmd }}</span>
         </p>
         <p style="margin-top: 12px; color: #d05050">
-          如方便，请断网重连或切换 VPN 更换 IP，即可立刻解除限流；后台已每 5 秒自动重试（最多 15
-          分钟），成功后弹窗自动关闭。
+          如方便，请断网重连或切换 VPN 更换 IP，即可立刻解除限流；后台会按「限流重试间隔」（默认
+          60 秒，可在批量设置里调）自动重试，最多等 15 分钟，成功后弹窗自动关闭。
+        </p>
+        <p style="margin-top: 8px; color: #d05050">
+          限流按 IP 计：批量任务已全局暂停取新号，冷却结束后自动错峰恢复，不会在配额刚回来时
+          又涌出一波新登录。
         </p>
       </div>
       <div
@@ -4518,7 +4541,9 @@ import {
   getFlexibleTemplateTaskCount,
   normalizeFlexibleTemplate,
   parseFlexibleTemplates,
+  runWithBoundedConcurrency,
 } from "@/utils/batch/flexibleTemplate.js";
+import { ipRateLimitGate } from "@/utils/batch/ipRateLimitGate.js";
 import { getStableTokenKey } from "@/utils/token";
 import {
   diffPoolSelection,
@@ -4858,8 +4883,10 @@ watch(
 );
 
 const handleRateLimitResume = () => {
-  tokenStore.resumeAfterRateLimit();
-  message.success("已恢复，继续运行");
+  // 2026-11-08：现在是「逐个刷 Token + 错峰重建 + 分批唤醒」，要几秒才生效，
+  // 别再用「已恢复」让用户以为点完立刻就好。
+  void tokenStore.resumeAfterRateLimit();
+  message.info("正在逐个刷新 Token 并错峰重连，完成后分批继续（约几秒）");
 };
 
 const handleRateLimitAbandon = () => {
@@ -5943,6 +5970,19 @@ const saveRateLimitRetrySec = (value) => {
     localStorage.setItem("rateLimitRetrySec", String(sec));
   } catch (error) {
     console.error("Failed to save rate limit retry interval:", error);
+  }
+};
+
+// 登录错峰间隔（2026-11-09）：IP 级闸门开闸后，相邻两个账号放行的最小间隔。
+// 默认 400ms；实机若仍撞 200350 就往大调。改完立即生效，无需刷新。
+const loginStaggerMs = ref(ipRateLimitGate.getState().staggerMs);
+const saveLoginStaggerMs = (value) => {
+  const ms = ipRateLimitGate.setStaggerMs(value);
+  loginStaggerMs.value = ms;
+  try {
+    localStorage.setItem("ipGateLoginStaggerMs", String(ms));
+  } catch (error) {
+    console.error("Failed to save login stagger interval:", error);
   }
 };
 
@@ -8746,6 +8786,20 @@ const releaseConnectionSlot = () => {
   }
 };
 
+/**
+ * IP 级限流闸门（2026-11-09）：限流按 IP 计，任一账号撞 200350 就全局关闸，
+ * 所有 worker 停止取新号；统一冷却后按 loginStaggerMs 全局错峰放行，
+ * 避免「配额刚恢复又被一波 9 连登录打爆」。
+ * 供 runWithBoundedConcurrency 的 beforeNext 钩子使用。
+ */
+const waitForIpGate = async () => {
+  if (shouldStop.value) return false;
+  const open = await ipRateLimitGate.waitForOpen(() => shouldStop.value);
+  if (!open) return false;
+  await ipRateLimitGate.nextSlot();
+  return !shouldStop.value;
+};
+
 const refreshTokenUntilSuccess = async (
   tokenId,
   reason = "连接失败，开始刷新Token",
@@ -10205,6 +10259,8 @@ const runFlexibleTemplate = async (rawTemplate) => {
 
   isRunning.value = true;
   shouldStop.value = false;
+  // 每轮批量重新开始：不把上一轮的 IP 冷却状态带进新任务
+  ipRateLimitGate.reset();
   batchResult.totalCount = batchTokenIds.length;
   batchResult.completedCount = 0;
   batchResult.failedTokenIds = [];
@@ -10220,26 +10276,22 @@ const runFlexibleTemplate = async (rawTemplate) => {
   });
 
   try {
-    for (
-      let startIndex = 0;
-      startIndex < batchTokenIds.length && !shouldStop.value;
-      startIndex += batchSize
-    ) {
-      const currentBatch = batchTokenIds.slice(
-        startIndex,
-        startIndex + batchSize,
-      );
-      currentBatch.forEach((tokenId) => {
-        tokenStatus.value[tokenId] = "running";
-      });
+    // 🔴 2026-11-08 收菜批量卡顿修复：原来按 maxActive 切固定批次 + Promise.all，
+    //    一个账号撞 200350 进 60s 限流等待，整批 9 个槽位和后面所有账号全部陪等。
+    //    改成有界并发工作队列：一个账号跑完立刻关连接、释放槽位、取下一个账号；
+    //    撞限流的账号只占住 1 个 worker，其余 worker 持续推进。
+    const runOneToken = async (tokenId) => {
+      tokenStatus.value[tokenId] = "running";
 
+      // 每个账号独占一份 coordinator / tokenStore：cleanup 时立刻关连接 + 还槽位，
+      // 不再等到「整批结束」才统一释放。
       const coordinator = createSharedConnectionCoordinator({
         acquireSlot: () => waitForConnectionSlot(),
-        connect: (tokenId) => ensureConnection(tokenId, 2, true, true),
-        close: async (tokenId) => {
-          await tokenStore.closeWebSocketConnection(tokenId);
+        connect: (id) => ensureConnection(id, 2, true, true),
+        close: async (id) => {
+          await tokenStore.closeWebSocketConnection(id);
           const tokenName =
-            tokens.value.find((token) => token.id === tokenId)?.name || tokenId;
+            tokens.value.find((token) => token.id === id)?.name || id;
           addLog({
             time: new Date().toLocaleTimeString(),
             message: `[自由模板] ${tokenName} 所有并行任务结束，连接已关闭`,
@@ -10256,7 +10308,7 @@ const runFlexibleTemplate = async (rawTemplate) => {
           runFlexibleDailyTasks(
             template,
             dailyTaskIds,
-            currentBatch,
+            [tokenId],
             coordinator,
           ),
         );
@@ -10267,7 +10319,7 @@ const runFlexibleTemplate = async (rawTemplate) => {
           runFlexibleBatchTask(
             task,
             template,
-            currentBatch,
+            [tokenId],
             coordinator,
             sharedTokenStore,
           ),
@@ -10277,18 +10329,30 @@ const runFlexibleTemplate = async (rawTemplate) => {
       try {
         const results = await Promise.all(executions);
         results.forEach((taskFailedTokenIds) => {
-          taskFailedTokenIds.forEach((tokenId) => failedTokenIds.add(tokenId));
+          taskFailedTokenIds.forEach((id) => failedTokenIds.add(id));
         });
       } finally {
         await coordinator.cleanup();
       }
 
-      currentBatch.forEach((tokenId) => {
-        tokenStatus.value[tokenId] = failedTokenIds.has(tokenId)
-          ? "failed"
-          : "completed";
-      });
-    }
+      tokenStatus.value[tokenId] = failedTokenIds.has(tokenId)
+        ? "failed"
+        : "completed";
+    };
+
+    await runWithBoundedConcurrency(batchTokenIds, batchSize, runOneToken, {
+      shouldStop: () => shouldStop.value,
+      beforeNext: waitForIpGate,
+      onError: (tokenId, error) => {
+        failedTokenIds.add(tokenId);
+        tokenStatus.value[tokenId] = "failed";
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `[自由模板] 账号执行异常 [${tokenId}]: ${getErrorDetails(error)}`,
+          type: "error",
+        });
+      },
+    });
   } finally {
     if (shouldStop.value) {
       batchTokenIds
@@ -10366,6 +10430,7 @@ const startBatch = async () => {
   batchResult.failedTokenIds = [];
   isRunning.value = true;
   shouldStop.value = false;
+  ipRateLimitGate.reset();
   // 不再重置logs数组，保留之前的日志
   // logs.value = [];
 
@@ -10533,16 +10598,21 @@ const startBatch = async () => {
     Math.trunc(Number(batchSettings.maxActive) || 1),
   );
 
-  // 按批次并发执行：当前批次全部结束后，才启动下一批账号。
-  for (let startIndex = 0; startIndex < batchTokenIds.length; startIndex += batchSize) {
-    if (shouldStop.value) break;
-
-    const currentBatch = batchTokenIds.slice(
-      startIndex,
-      startIndex + batchSize,
-    );
-    await Promise.all(currentBatch.map((tokenId) => runToken(tokenId)));
-  }
+  // 🔴 2026-11-08：有界并发工作队列替代「固定批次 + Promise.all」。
+  // 一个账号卡在 60s 限流等待时，其余 worker 继续推进后续账号，不再等整批结束。
+  // runToken 自己负责 acquire / 在 finally 里 release，跑完一个立刻让出槽位。
+  await runWithBoundedConcurrency(batchTokenIds, batchSize, runToken, {
+    shouldStop: () => shouldStop.value,
+    beforeNext: waitForIpGate,
+    onError: (tokenId, error) => {
+      tokenStatus.value[tokenId] = "failed";
+      addLog({
+        time: new Date().toLocaleTimeString(),
+        message: `=== 账号执行异常 [${tokenId}]: ${getErrorDetails(error)} ===`,
+        type: "error",
+      });
+    },
+  });
 
   // 所有批次完成后再展示结果
   await new Promise((r) => setTimeout(r, 1000));

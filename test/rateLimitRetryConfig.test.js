@@ -6,6 +6,8 @@ import {
   isRateLimitError,
   isRetryableRefreshError,
   RATE_LIMIT_RETRY_DEFAULT_MS,
+  RATE_LIMIT_RESUME_PLAN,
+  splitRateLimitResumeBatches,
 } from "../src/utils/helperTaskRunner.js";
 
 // node 测试环境没有 localStorage ⇒ 恒为默认值
@@ -119,4 +121,54 @@ test("isRetryableRefreshError: 明确判死的错误不可重试", () => {
     ),
     false,
   );
+});
+
+// ===== 切 IP 恢复的错峰 / 分批唤醒（2026-11-08 收菜卡顿修复）=====
+
+test("RATE_LIMIT_RESUME_PLAN: 错峰与分批参数都在合理区间", () => {
+  assert.ok(RATE_LIMIT_RESUME_PLAN.staggerMs >= 100);
+  assert.ok(RATE_LIMIT_RESUME_PLAN.staggerMs <= 1000);
+  assert.ok(RATE_LIMIT_RESUME_PLAN.wakeBatchSize >= 1);
+  assert.ok(RATE_LIMIT_RESUME_PLAN.wakeGapMs >= 100);
+  assert.ok(RATE_LIMIT_RESUME_PLAN.settleMs >= 1000);
+});
+
+test("splitRateLimitResumeBatches: 9 个等待者按默认 3 个一批切成 3 批", () => {
+  const waiters = Array.from({ length: 9 }, (_, i) => `w${i}`);
+  const batches = splitRateLimitResumeBatches(waiters);
+
+  assert.equal(batches.length, 3);
+  assert.deepEqual(batches[0], ["w0", "w1", "w2"]);
+  assert.deepEqual(batches[2], ["w6", "w7", "w8"]);
+  assert.deepEqual(batches.flat(), waiters, "不丢不重");
+  assert.deepEqual(waiters[0], "w0", "纯函数：不改原数组");
+});
+
+test("splitRateLimitResumeBatches: 空队列、自定义批大小与非法值夹紧", () => {
+  assert.deepEqual(splitRateLimitResumeBatches([]), []);
+  assert.deepEqual(splitRateLimitResumeBatches(null), []);
+
+  const waiters = ["a", "b", "c", "d"];
+  assert.deepEqual(splitRateLimitResumeBatches(waiters, 1), [
+    ["a"],
+    ["b"],
+    ["c"],
+    ["d"],
+  ]);
+  assert.deepEqual(splitRateLimitResumeBatches(waiters, 2), [
+    ["a", "b"],
+    ["c", "d"],
+  ]);
+  assert.deepEqual(splitRateLimitResumeBatches(waiters, 0), [
+    ["a"],
+    ["b"],
+    ["c"],
+    ["d"],
+  ]);
+  assert.deepEqual(splitRateLimitResumeBatches(waiters, -5), [
+    ["a"],
+    ["b"],
+    ["c"],
+    ["d"],
+  ]);
 });
