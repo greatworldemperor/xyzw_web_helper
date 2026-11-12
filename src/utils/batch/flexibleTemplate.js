@@ -174,6 +174,15 @@ export const flexibleTaskGroups = [
   // 分组与任务项一并移除。源码与测试保留（utils/batch/tasksXiaoyaojin.js +
   // utils/xiaoyaojinPlan.js + test/xiaoyaojinPlan.test.js + test/tasksXiaoyaojinCoupon.test.js），
   // 下期活动若要接回，恢复本分组 + 页面「临时活动」标签页的按钮接线即可。
+  {
+    // 自动洗练（2026-11-13）：登记在此仅为满足「导出函数 ≠ 有入口」的第五处接线。
+    // 该任务必须账号间顺序执行且不并发，依赖标签页里的武将/属性/百分比配置，
+    // 与自由模板的有界并发调度语义冲突 —— 运行时由
+    // getFlexibleTaskUnavailableReason("autoRefine") 恒跳过，只在「自动洗练」标签页单独执行。
+    name: "autoRefine",
+    label: "自动洗练",
+    tasks: [batchTask("autoRefine", "自动洗练（请在标签页单独执行）")],
+  },
 ];
 
 export const flexibleTasks = flexibleTaskGroups.flatMap((group) =>

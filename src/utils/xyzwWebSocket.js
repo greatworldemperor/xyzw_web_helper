@@ -1228,6 +1228,8 @@ export class XyzwWebSocketClient {
       evotower_claimlegionprivilegeresp: "evotower_claimlegionprivilege",
       item_openpackresp: "item_openpack",
       equipment_quenchresp: "equipment_quench",
+      // 装备淬炼高属性二次确认：响应名与请求名不同，补映射避免 Promise 超时
+      equipment_confirmresp: "equipment_confirm",
       rank_getserverrankresp: "rank_getserverrank",
       legion_claimpayloadtaskresp: "legion_claimpayloadtask",
       legion_claimpayloadtaskprogressresp: "legion_claimpayloadtaskprogress",

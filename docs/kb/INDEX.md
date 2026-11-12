@@ -67,6 +67,7 @@ L0  INDEX.md ← 你在这里（索引 + 路由 + 红线 + 当前状态）
 | 蟠桃 / 怪异塔助力 | `activity-pantao-weirdtower.md` |
 | 周年庆（每日奖励 / 签到助力 / 闯关打BOSS） | `activity-anniversary.md` |
 | 白玉 / 预约 / 黑市 / 宝箱 / 副本 / 挂机 / 答题 / 推关… | `activity-misc.md` |
+| 自动洗练 / 装备淬炼（`equipment_*`、白玉 1022、彩玉 1023） | `ref-protocol-catalog.md` §「装备淬炼 / 自动洗练」 + `04-workflow.md` §3 |
 | Token 导入 / 登录 / 刷新 / 限流 | `module-auth-token.md` |
 | 连接失败 / 重连 / 多开 / 平台伪装 | `03-protocol-connection.md` |
 | 遇到看不懂的 bug / 想当然的坑 | `05-redlines.md` |

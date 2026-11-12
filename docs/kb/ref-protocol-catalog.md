@@ -123,6 +123,47 @@
 `linkcard_readcard{cardId:90111,readNum:1}`（读卡，回 SyncResp）
 `towers_*{actId:2610163}`（闯关，**与换皮闯关同命令不同 actId**，每 BOSS 8 层、最多 10 战）
 
+## 装备淬炼 / 自动洗练（2026-11-13 接入批量页）
+
+> 单号手动版：`src/components/cards/RefineHelperCard.vue`（功能中心 → 工具 → 洗练助手）。
+> 批量版：`src/utils/batch/tasksAutoRefine.js` + `src/utils/quenchConstants.js`（自动洗练标签页）。
+> `attrMap`(21 属性) / `partMap`(4 装备) 原先在两个 .vue 里各重复一份，现已抽到
+> `quenchConstants.js`；旧组件暂未改，避免回归。
+
+| 命令 | 请求体 | 用途 / 响应 |
+|---|---|---|
+| `presetteam_getinfo` | `{}` | 洗练助手取当前阵容 5 个武将；**批量版不用**，直接按 heroId 查 `role.heroes` |
+| `role_getroleinfo` | `{}`（注册默认体含首帧口径） | `role.heroes[heroId].equipment[part].quenches` + `role.items["1022"/"1023"].quantity` |
+| `equipment_confirm` | `{heroId, part, quenchId:0, quenches}` | 存在 `attrNum>50 && !isLocked` 的孔位时**必须先发**取 `seed`（三种响应格式兜底） |
+| `equipment_quench` | `{heroId, part, quenchId:0, quenches, seed, skipOrange:false}`，超时 15000 | 执行淬炼；响应回读 `equipment` / `role.heroes[..].equipment[part]` / `quenches` + `role.items` |
+| `equipment_updatequenchlock` | `{heroId, part, slot, isLocked}` | Unlock 需先 `role_commitpassword`；**自动洗练刻意不调用** |
+| `role_commitpassword` | `{password, passwordType:1}` | 二级密码，仅解锁孔位前置 |
+| `equipment_getquenchlog` | — | 只存在于 `source/4.js` 游戏源码快照，**工具侧未注册，发不出去** |
+
+**关键字段**：`quenches` 是孔位对象，每项 `{attrId, attrNum, isLocked|locked, colorId}`；
+`colorId` 1..6 = 白/绿/蓝/紫/橙/红（>=5 为高品质）；`quenchTimes` 累计次数；
+武器(part=1) `quenchAttackExt`、头冠(3) `quenchDefenseExt`、其余 `quenchHpExt`；
+`part=1` 淬炼要求 `level >= 4000`。孔位最多 5 个、属性共 21 种（`public/answer.json` 题库佐证）。
+
+**资源**：白玉 `1022`、彩玉 `1023`。每次淬炼按 **100 白玉**计（master 口径）；
+**存在锁定孔位时服务端会额外扣彩玉**，所以自动洗练遇到锁定孔位整件装备跳过、绝不解锁。
+
+**响应映射**：`xyzwWebSocket.js` 的 `responseToCommandMap` 原本只有
+`equipment_quenchresp: "equipment_quench"`；2026-11-13 补了
+`equipment_confirmresp: "equipment_confirm"`。`equipment_updatequenchlockresp` /
+`role_commitpasswordresp` 仍未登记（靠 `resp===seq` 兜底，批量版不用这两条）。
+
+**自动洗练口径（master 2026-11-13 拍板）**：
+- 命中 = 任一孔 `attrId == 目标` 且 `attrNum >= 玩家指定百分比`（数值阈值必填，null/0 一律拒绝）；
+- 白玉 `>400000` 才启动（**仅启动门槛**，代表有能力跑满 4000 次），不足跳过该角色；
+  运行中只守「角色总预算 4000 次」+「余额 >= 100」双闸门，**不再守 40 万底线**；
+- 4000 次是**角色总预算**，武器/铠甲/头冠/坐骑四件共享，命中即停、剩余留给下一件；
+- 装备有锁定孔位 / 无孔位 / 武器等级 <4000 → 跳过该件；无该武将 → 跳过该角色；
+- 账号间**严格顺序执行、不并发**，帧间隔由玩家设定（默认 350ms）；自由模板恒跳过该任务
+  （其有界并发调度与顺序语义冲突），入口只在批量页「自动洗练」标签页；
+- 连续 3 次响应无孔位数据或请求失败 → **角色级中止**（单号版 `executeQuench` 返回 null
+  仍递归空转，且 `getEquipFromResult` 会拿旧装备兜底，批量版两条都刻意不照搬）。
+
 ## 13. 已确认的业务错误码
 
 | 码 | 含义 |

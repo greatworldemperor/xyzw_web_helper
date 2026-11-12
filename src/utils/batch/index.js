@@ -58,4 +58,6 @@ export {
   parseServerIdList,
 } from './tasksGoldenfish.js';
 export { createTasksWhiteJadePkroom } from './tasksWhiteJadePkroom.js';
+// 自动洗练（批量页「自动洗练」标签页，2026-11-13；账号顺序执行、不并发）
+export { createTasksAutoRefine } from './tasksAutoRefine.js';
 export * from './campChallengePlanner.js';

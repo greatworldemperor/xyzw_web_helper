@@ -1320,6 +1320,71 @@
                 </span>
               </n-space>
             </n-tab-pane>
+            <n-tab-pane name="autoRefine" tab="自动洗练">
+              <n-space vertical>
+                <n-space align="center" :size="10">
+                  <span>武将</span>
+                  <n-select
+                    v-model:value="autoRefineHeroId"
+                    :options="autoRefineHeroOptions"
+                    filterable
+                    clearable
+                    size="small"
+                    placeholder="选择武将（可搜索）"
+                    style="width: 190px"
+                    :disabled="isRunning"
+                  />
+                  <span>目标属性</span>
+                  <n-select
+                    v-model:value="autoRefineAttrId"
+                    :options="attrOptions"
+                    size="small"
+                    placeholder="选择属性"
+                    style="width: 130px"
+                    :disabled="isRunning"
+                  />
+                  <span>≥</span>
+                  <n-input-number
+                    v-model:value="autoRefineAttrValue"
+                    size="small"
+                    :min="0.1"
+                    :precision="1"
+                    :show-button="false"
+                    placeholder="百分比"
+                    style="width: 96px"
+                    :disabled="isRunning"
+                  />
+                  <span>%</span>
+                  <span>帧间隔</span>
+                  <n-input-number
+                    v-model:value="autoRefineFrameDelay"
+                    size="small"
+                    :min="0"
+                    :max="10000"
+                    :precision="0"
+                    :show-button="false"
+                    style="width: 92px"
+                    :disabled="isRunning"
+                  />
+                  <span>ms</span>
+                  <n-button
+                    size="small"
+                    type="primary"
+                    @click="autoRefine"
+                    :disabled="isRunning || selectedTokens.length === 0"
+                  >
+                    开始自动洗练
+                  </n-button>
+                </n-space>
+                <n-text depth="3" style="font-size: 12px; line-height: 1.7">
+                  勾选角色后按勾选顺序逐个执行（不并发）。白玉超过 40 万才启动，
+                  单角色最多 4000 次淬炼（约 40 万白玉），四件装备共享该预算、命中即停；
+                  命中条件为出现所选属性且数值 ≥ 设定百分比。装备存在锁定孔位则整件跳过
+                  （不解锁、不消耗彩玉），武将不存在或白玉不足则跳过该角色；
+                  缺少装备孔位或武器等级不足 4000 也会跳过该件。执行中可用页面「停止」按钮中断。
+                </n-text>
+              </n-space>
+            </n-tab-pane>
           </n-tabs>
         </n-card>
       </div>
@@ -4630,7 +4695,16 @@ import {
   GOLDENFISH_CONSUME_DEFAULTS,
   DEFAULT_GOLDENFISH_EXCLUDE_SERVERS,
   resolveDefaultBlackMarketKeys,
+  createTasksAutoRefine,
 } from "@/utils/batch";
+
+// 自动洗练：武将字典（155 个）+ 属性/阈值常量（与洗练助手同口径）
+import { HERO_DICT } from "@/utils/HeroList.js";
+import {
+  attrOptions,
+  buildHeroOptions,
+  DEFAULT_FRAME_DELAY_MS,
+} from "@/utils/quenchConstants.js";
 
 // 金鱼收尾（第 1~16 步）：第 16 步的失败清单汇总 + 可下载文本
 import { summarizeFinishResults } from "@/utils/goldenfishFinishRun";
@@ -4654,6 +4728,15 @@ const tokenStore = useTokenStore();
 const message = useMessage();
 const dialog = useDialog();
 const weirdTowerMaxClimb = ref(DEFAULT_WEIRD_TOWER_MAX_CLIMB);
+
+// —— 自动洗练（2026-11-13）：武将 / 目标属性 / 百分比阈值 / 帧间隔 ——
+// 口径：白玉 > 40 万才启动；单角色总预算 4000 次（约 40 万白玉），四件装备共享；
+// 命中 = attrId 相同且 attrNum >= 玩家设定百分比；账号间顺序执行、不并发。
+const autoRefineHeroId = ref(null);
+const autoRefineAttrId = ref(null);
+const autoRefineAttrValue = ref(null);
+const autoRefineFrameDelay = ref(DEFAULT_FRAME_DELAY_MS);
+const autoRefineHeroOptions = computed(() => buildHeroOptions(HERO_DICT));
 
 // —— 怪异塔助力：批量日常页的 3 个按钮（关系表见 docs/weird-tower-share-assist-design.md §3） ——
 const assistPlan = computed(() => normalizeAssistPlan(weirdTowerAssistPlan.value));
@@ -9351,6 +9434,11 @@ const createTaskDeps = () => ({
   currentSettings,
   helperSettings,
   weirdTowerMaxClimb,
+  // 自动洗练标签页配置
+  autoRefineHeroId,
+  autoRefineAttrId,
+  autoRefineAttrValue,
+  autoRefineFrameDelay,
   // 功法赠送相关
   recipientIdInput,
   recipientInfo,
@@ -9379,6 +9467,10 @@ const {
 
 const tasksXianMaster = createTasksXianMaster(createTaskDeps());
 const { detectXianMasters } = tasksXianMaster;
+
+// 自动洗练（批量页「自动洗练」标签页；账号顺序执行，不进 Promise.all）
+const tasksAutoRefine = createTasksAutoRefine(createTaskDeps());
+const { autoRefine } = tasksAutoRefine;
 
 // 盐场「赛季淘汰赛助威」（天工投票，2026-10-15 抓包实证）
 const tasksSeasonOutCheer = createTasksSeasonOutCheer(createTaskDeps());
@@ -9900,9 +9992,16 @@ const createFlexibleTaskHandlers = (deps) => ({
   // utils/batch/tasksXiaoyaojin.js + utils/xiaoyaojinPlan.js，下期接回只需恢复接线）
   ...createTasksGoldenfish(deps),
   ...createTasksWhiteJadePkroom(deps),
+  // 自动洗练：登记 handler 但自由模板运行时恒跳过（顺序执行语义，见下方原因）
+  ...createTasksAutoRefine(deps),
 });
 
 const getFlexibleTaskUnavailableReason = (taskId, settings) => {
+  // 自动洗练必须账号间顺序执行、且依赖标签页里的武将/属性/百分比配置；
+  // 自由模板是有界并发调度，语义冲突 → 一律跳过，只在「自动洗练」标签页执行。
+  if (taskId === "autoRefine") {
+    return "请在「自动洗练」标签页单独执行（该任务需顺序执行且需指定武将与属性）";
+  }
   if (
     ["batchbaoku13", "batchbaoku45"].includes(taskId) &&
     !isbaokuActivityOpen.value

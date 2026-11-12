@@ -116,6 +116,10 @@ test("flexible task catalog includes hidden daily tasks and every batch action",
     //    OneTimeGift / SignReward / Lottery）已于 2026-09-26 活动结束后下线，
     //    从「临时活动」分组移除；源码仍在 utils/batch/tasksXiaoyaojin.js，下期可接回。
     //    金鱼（goldenfishUseItem）同样刻意不在自由/定时模板里（master 2026-09-25 指示）。
+  // 2026-11-13 自动洗练：登记在独立分组，但运行时由页面
+  // getFlexibleTaskUnavailableReason("autoRefine") 恒跳过 —— 该任务必须账号间
+  // 顺序执行且依赖标签页参数，与自由模板的有界并发调度语义冲突。
+  "autoRefine",
   ];
 
   [...hiddenDailyTasks, ...batchActions].forEach((taskId) =>
