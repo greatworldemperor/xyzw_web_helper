@@ -974,11 +974,36 @@
               </span>
             </n-tab-pane>
             <n-tab-pane name="temporary" tab="临时活动">
-              <!-- 限时临时活动入口。2026-10-15 接入盐场「赛季淘汰赛助威」（天工投票）；
-                   2026-10-16 接入周年庆每日奖励（actId 2610169，5 个奖励）；
-                   2026-10-17 接入周年庆一次性奖励 + 每日签到助力 + 闯关打BOSS
-                   （actId 2610167 / celebrate / towers actId 2610163） -->
+              <!-- 当期活动：有凤来仪（2026-11-13 抓包接入，actId 前缀 261113x） -->
               <n-space vertical :size="8">
+                <n-space align="center" :size="8" wrap>
+                  <n-button
+                    size="small"
+                    type="primary"
+                    @click="batchYoufengAll"
+                    :disabled="isRunning || selectedTokens.length === 0"
+                  >
+                    有凤来仪·一键全套
+                  </n-button>
+                </n-space>
+                <span class="xiaoyaojin-hint">
+                  有凤来仪（2026-11-13 抓包实证）：对<b>所有选中账号</b>一键跑完
+                  <b>每日签到 + 免费礼包 → 战令任务 → 战令等级奖励 → 累计抽奖奖励 → 抽奖抽干</b>，
+                  并按「抽奖推进战令任务 → 解锁等级奖励 → 又产券 → 再抽」<b>多轮循环到零进展</b>。
+                  签到得券 5295×10、礼包得券×1；战令任务（每日 01~05 / 周 41~59，只领已达标且未领的）
+                  给积分 5294；等级奖励与累计抽奖奖会再产券；抽奖 <b>十连优先、尾数逐张单抽</b>，
+                  券余额以服务端响应快照为准。已领 / 未达成 / 活动未开按正常跳过，
+                  触发限流(400340)自动停该账号，下次再跑即可。
+                </span>
+                <span class="xiaoyaojin-hint">
+                  累计抽奖奖励以抓包实证的 <b>第 68 档</b> 为中心双向宽扫，
+                  <b>连续 3 档不可领即停</b>；已领档位不再重发，抽奖次数涨上来后下轮还会再试。
+                </span>
+              </n-space>
+              <!-- 上一期临时活动（赛季淘汰赛助威 / 周年庆系列）已过期，2026-11-13 起整块屏蔽：
+                   v-if="false" 保留接线源码便于下期轮换恢复，页面不再渲染任何旧按钮。
+                   自由模板 flexibleTemplate.js 的「临时活动」分组里 7 个旧任务项已同步摘除。 -->
+              <n-space v-if="false" vertical :size="8">
                 <n-space align="center" :size="8" wrap>
                   <n-button
                     size="small"
@@ -4687,6 +4712,7 @@ import {
   createTasksAnnDaily,
   createTasksAnnBoss,
   createTasksAnnWeek,
+  createTasksYoufengLaiyi,
   createTasksRedeemCode,
   createTasksWhiteJadePkroom,
   createTasksGoldenfish,
@@ -9495,6 +9521,11 @@ const {
 const tasksAnnWeek = createTasksAnnWeek(createTaskDeps());
 const { batchAnnWeekReward } = tasksAnnWeek;
 
+// 有凤来仪（临时活动，2026-11-13 抓包实证，见 local-data/youfenglaiyi/）
+// 一键全套：签到/礼包 → 战令任务 → 等级奖励 → 累计抽奖奖 → 抽奖抽干（多轮闭环）
+const tasksYoufengLaiyi = createTasksYoufengLaiyi(createTaskDeps());
+const { batchYoufengAll } = tasksYoufengLaiyi;
+
 const tasksRedeemCode = createTasksRedeemCode(createTaskDeps());
 const { batchRedeemCodes } = tasksRedeemCode;
 
@@ -9986,6 +10017,8 @@ const createFlexibleTaskHandlers = (deps) => ({
   ...createTasksAnnBoss(deps),
   // 周年庆周任务奖励 + 拼图兑换（临时活动分组，2026-10-22 接入）
   ...createTasksAnnWeek(deps),
+  // 有凤来仪（临时活动分组，2026-11-13 接入）
+  ...createTasksYoufengLaiyi(deps),
   // 批量兑换码（2026-10-17 接入；不进 flexibleTaskGroups，仅页面手动入口）
   ...createTasksRedeemCode(deps),
   // 逍遥津已于 2026-09-26 活动结束后下线（UI 已摘除；源码与测试保留在

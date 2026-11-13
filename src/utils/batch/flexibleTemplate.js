@@ -142,32 +142,17 @@ export const flexibleTaskGroups = [
     ],
   },
   {
-    // 「临时活动」分组：限时活动入口（逍遥津 7 任务 2026-09-26 下线后留下的空壳分组）。
-    // 2026-10-15 接入盐场「赛季淘汰赛助威」（天工投票，抓包实证）。
-    // ⚠️ 活动结束后按逍遥津先例把分组与任务项一并移除，源码与测试保留。
+    // 「临时活动」分组：2026-11-13 起只挂当期「有凤来仪」。
+    // 上一期（盐场赛季淘汰赛助威 10-15 / 周年庆 10-16~10-29）已过期，
+    // 分组里 7 个 batchTask 与页面「临时活动」标签页的按钮接线一并摘除；
+    // 源码保留（tasksSeasonOutCheer / tasksAnnDaily / tasksAnnBoss / tasksAnnWeek），
+    // 下期轮换只需恢复任务项 + 页面按钮。
     name: "temporary",
     label: "临时活动",
     tasks: [
-      batchTask("batchSeasonOutCheer", "赛季淘汰赛助威", {
-        requires: "seasonOutCheer",
-      }),
-      // 周年庆每日奖励（2026-10-16 接入）：actId 2610169 的 5 个每日奖励，无额外参数
-      // ⚠️ 名字带「战令·5档」是为了和下面那条 celebrate「助力」区分——两者是**两套独立系统**，
-      //    文本只差「/助力」两个字极易点错，2026-10-21 改名。
-      batchTask("batchAnnDailyClaim", "领取周年庆每日奖励（战令·5档）"),
-      // 周年庆一次性奖励 + 每日签到助力 + 闯关打BOSS（2026-10-17 接入，
-      // 抓包实证 local-data/anniversary/ann_daily_boss_full.jsonl），无额外参数
-      batchTask("batchAnnOneTimeReward", "领取周年庆一次性奖励"),
-      batchTask("batchAnnCelebrateClaim", "领取周年庆助力奖励（签到+全服档+集卡）"),
-      batchTask("batchAnnBossFight", "周年庆攻打BOSS"),
-      // 周年庆抽奖（2026-10-22 接入，抓包实证 local-data/anniversary/ann_lottery.jsonl）：
-      // 十连抽 → 券剩个位数转单抽 → 碎片满 10 换鱼珠。
-      // ⚠️ 消耗积分的「特别奖」是二选一，master 手点，**刻意不做成任务**。
-      batchTask("batchAnnLotteryDraw", "周年庆抽奖（抽券+碎片换鱼珠）"),
-      // 周年庆每周奖励（2026-10-29 接入，抓包实证 local-data/anniversary/xyzw_1029.pcap）：
-      // 一键 = 领战令周任务奖励（06~14 门槛表）+「放入胶卷」用光 5290（photo 指针循环，
-      // 含部分投入/掉卡读卡）。一周一次；取代 10-22 的周任务/拼图两个独立任务。
-      batchTask("batchAnnWeekReward", "领取周年庆每周奖励"),
+      // 有凤来仪（2026-11-13 抓包实证 local-data/youfenglaiyi/youfenglaiyi.jsonl）：
+      // 签到/礼包/战令任务/等级奖励/抽奖⇄累计奖 多轮闭环，无额外参数。
+      batchTask("batchYoufengAll", "有凤来仪一键全套"),
     ],
   },
   // 逍遥津（"临时活动" 分组）已于 2026-09-26 活动结束后下线：

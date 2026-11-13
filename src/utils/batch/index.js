@@ -45,6 +45,9 @@ export { createTasksAnnBoss } from './tasksAnnBoss.js';
 // 周年庆周任务奖励 + 拼图兑换（临时活动，2026-10-22 抓包实证，
 // 见 local-data/anniversary/xyzw_1022.pcap）
 export { createTasksAnnWeek } from './tasksAnnWeek.js';
+// 有凤来仪（临时活动，2026-11-13 抓包实证，
+// 见 local-data/youfenglaiyi/youfenglaiyi.jsonl，SEND 38/38 逐字节精确复现）
+export { createTasksYoufengLaiyi } from './tasksYoufengLaiyi.js';
 // 批量兑换码（CDK，2026-10-17 抓包实证，见 local-data/misc/redemption_code.jsonl）
 export { createTasksRedeemCode, parseRedeemCodes } from './tasksRedeemCode.js';
 export { createTasksXiaoyaojin } from './tasksXiaoyaojin.js';

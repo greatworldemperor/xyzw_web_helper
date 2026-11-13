@@ -93,25 +93,11 @@ test("flexible task catalog includes hidden daily tasks and every batch action",
     "batchSmartTopUpFish",
     "batchSmartTopUpArena",
     "batchWarGuessCheer",
-    // 2026-10-15 新增：盐场「赛季淘汰赛助威」（天工投票），落在「临时活动」分组。
-    // 该分组因逍遥津下线而空壳，本次重新启用；活动结束后按先例移除任务项。
-    "batchSeasonOutCheer",
-    // 2026-10-16 新增：周年庆每日奖励（actId 2610169 的 5 个每日奖励），
-    // 同样落在「临时活动」分组；活动轮换后更新 tasksAnnDaily.js 常量或移除。
-    "batchAnnDailyClaim",
-    // 2026-10-17 新增：周年庆一次性奖励 + 每日签到助力 + 闯关打BOSS
-    // （actId 2610167 / celebrate / towers actId 2610163），抓包实证
-    // local-data/anniversary/ann_daily_boss_full.jsonl，同落「临时活动」分组。
-    "batchAnnOneTimeReward",
-    "batchAnnCelebrateClaim",
-    "batchAnnBossFight",
-    // 2026-10-22 新增：周年庆抽奖（十连/单抽 + 碎片换鱼珠），同落「临时活动」分组。
-    // 「特别奖」是二选一，刻意不做成任务。
-    "batchAnnLotteryDraw",
-    // 2026-10-29 新增：周年庆每周奖励（一键 = 战令周任务 06~14 门槛表领取 +
-    // 「放入胶卷」用光 5290 的 photo 指针循环），同落「临时活动」分组。
-    // 取代 10-22 的 batchAnnWeekTaskClaim / batchAnnPuzzleExchange 两个独立任务。
-    "batchAnnWeekReward",
+    // 2026-11-13 临时活动轮换：上一期（盐场赛季淘汰赛助威 10-15 + 周年庆
+    // 10-16~10-29 共 7 项）已过期，任务项与页面「临时活动」按钮接线一并摘除；
+    // 源码模块（tasksSeasonOutCheer / tasksAnnDaily / tasksAnnBoss / tasksAnnWeek）保留。
+    // 当期「有凤来仪」一键全套（抓包 local-data/youfenglaiyi/youfenglaiyi.jsonl）。
+    "batchYoufengAll",
     // ⚠️ 逍遥津的 7 个任务（xiaoyaojinAll / DailyTask / PassChest / PassRewards /
     //    OneTimeGift / SignReward / Lottery）已于 2026-09-26 活动结束后下线，
     //    从「临时活动」分组移除；源码仍在 utils/batch/tasksXiaoyaojin.js，下期可接回。
@@ -149,6 +135,14 @@ test("flexible task catalog includes hidden daily tasks and every batch action",
     // batchFishAutoMerge（一键合并鱼）2026-09-30 master 拍板不进自由/定时模板：
     // 合并鱼是一次性操作不是日常，入口只保留批量日常页「资源」栏按钮
     "batchFishAutoMerge",
+    // 2026-11-13 过期的上一期临时活动（源码保留、入口已屏蔽）
+    "batchSeasonOutCheer",
+    "batchAnnDailyClaim",
+    "batchAnnOneTimeReward",
+    "batchAnnCelebrateClaim",
+    "batchAnnBossFight",
+    "batchAnnLotteryDraw",
+    "batchAnnWeekReward",
   ].forEach((taskId) => assert.equal(taskIds.has(taskId), false, `removed task remains: ${taskId}`));
   assert.equal(
     flexibleTaskGroups.some((group) => group.name === "routine"),
