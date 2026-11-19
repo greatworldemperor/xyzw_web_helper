@@ -98,6 +98,8 @@ test("flexible task catalog includes hidden daily tasks and every batch action",
     // 源码模块（tasksSeasonOutCheer / tasksAnnDaily / tasksAnnBoss / tasksAnnWeek）保留。
     // 当期「有凤来仪」一键全套（抓包 local-data/youfenglaiyi/youfenglaiyi.jsonl）。
     "batchYoufengAll",
+    // 2026-11-19 收尾（与一键全套独立并存，抓包 xyzw-runtime-wss-2026-11-19…jsonl）
+    "batchYoufengFinish",
     // ⚠️ 逍遥津的 7 个任务（xiaoyaojinAll / DailyTask / PassChest / PassRewards /
     //    OneTimeGift / SignReward / Lottery）已于 2026-09-26 活动结束后下线，
     //    从「临时活动」分组移除；源码仍在 utils/batch/tasksXiaoyaojin.js，下期可接回。

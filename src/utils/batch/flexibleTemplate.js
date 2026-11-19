@@ -153,6 +153,9 @@ export const flexibleTaskGroups = [
       // 有凤来仪（2026-11-13 抓包实证 local-data/youfenglaiyi/youfenglaiyi.jsonl）：
       // 签到/礼包/战令任务/等级奖励/抽奖⇄累计奖 多轮闭环，无额外参数。
       batchTask("batchYoufengAll", "有凤来仪一键全套"),
+      // 有凤来仪·收尾（2026-11-19 抓包实证，见 local-data/youfenglaiyi/）：
+      // 累计奖72起/抽奖/战令151/兑换A+B，不含打关卡（需手动）。与上面一键全套并存。
+      batchTask("batchYoufengFinish", "有凤来仪·收尾"),
     ],
   },
   // 逍遥津（"临时活动" 分组）已于 2026-09-26 活动结束后下线：

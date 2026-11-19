@@ -48,6 +48,9 @@ export { createTasksAnnWeek } from './tasksAnnWeek.js';
 // 有凤来仪（临时活动，2026-11-13 抓包实证，
 // 见 local-data/youfenglaiyi/youfenglaiyi.jsonl，SEND 38/38 逐字节精确复现）
 export { createTasksYoufengLaiyi } from './tasksYoufengLaiyi.js';
+// 有凤来仪·收尾（临时活动，2026-11-19 抓包实证，
+// 见 local-data/youfenglaiyi/xyzw-runtime-wss-2026-11-19T15-29-30-052Z.jsonl）
+export { createTasksYoufengFinish } from './tasksYoufengFinish.js';
 // 批量兑换码（CDK，2026-10-17 抓包实证，见 local-data/misc/redemption_code.jsonl）
 export { createTasksRedeemCode, parseRedeemCodes } from './tasksRedeemCode.js';
 export { createTasksXiaoyaojin } from './tasksXiaoyaojin.js';

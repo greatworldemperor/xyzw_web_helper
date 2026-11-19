@@ -985,6 +985,14 @@
                   >
                     有凤来仪·一键全套
                   </n-button>
+                  <n-button
+                    size="small"
+                    type="warning"
+                    @click="batchYoufengFinish"
+                    :disabled="isRunning || selectedTokens.length === 0"
+                  >
+                    有凤来仪·收尾
+                  </n-button>
                 </n-space>
                 <span class="xiaoyaojin-hint">
                   有凤来仪（2026-11-13 抓包实证）：对<b>所有选中账号</b>一键跑完
@@ -998,6 +1006,13 @@
                 <span class="xiaoyaojin-hint">
                   累计抽奖奖励以抓包实证的 <b>第 68 档</b> 为中心双向宽扫，
                   <b>连续 3 档不可领即停</b>；已领档位不再重发，抽奖次数涨上来后下轮还会再试。
+                </span>
+                <span class="xiaoyaojin-hint">
+                  <b>「有凤来仪·收尾」</b>（2026-11-19 抓包实证，与上面一键全套<b>独立并存</b>）：
+                  按实证顺序跑<b>累计奖 72~82 → 抽奖抽干 → 战令任务 51 + 等级奖 → 兑换A(5296→1023) → 抽奖 → 兑换B(5297→15001)</b>。
+                  兑换份数按材料余额自动算、无材料跳过；已领档位不重发。
+                  <b>打关卡（fight_startlevel/endlevel）不在本按钮内，需手动</b>——
+                  它依赖客户端本地生成的 outputCode，无法可靠复现，提交失败会卡进度。
                 </span>
               </n-space>
               <!-- 上一期临时活动（赛季淘汰赛助威 / 周年庆系列）已过期，2026-11-13 起整块屏蔽：
@@ -4713,6 +4728,7 @@ import {
   createTasksAnnBoss,
   createTasksAnnWeek,
   createTasksYoufengLaiyi,
+  createTasksYoufengFinish,
   createTasksRedeemCode,
   createTasksWhiteJadePkroom,
   createTasksGoldenfish,
@@ -9526,6 +9542,11 @@ const { batchAnnWeekReward } = tasksAnnWeek;
 const tasksYoufengLaiyi = createTasksYoufengLaiyi(createTaskDeps());
 const { batchYoufengAll } = tasksYoufengLaiyi;
 
+// 有凤来仪·收尾（临时活动，2026-11-19 抓包实证）：
+// 累计奖72~82/抽奖抽干/战令151/兑换A+B；不含打关卡（需手动）。原一键全套保持不动。
+const tasksYoufengFinish = createTasksYoufengFinish(createTaskDeps());
+const { batchYoufengFinish } = tasksYoufengFinish;
+
 const tasksRedeemCode = createTasksRedeemCode(createTaskDeps());
 const { batchRedeemCodes } = tasksRedeemCode;
 
@@ -10019,6 +10040,8 @@ const createFlexibleTaskHandlers = (deps) => ({
   ...createTasksAnnWeek(deps),
   // 有凤来仪（临时活动分组，2026-11-13 接入）
   ...createTasksYoufengLaiyi(deps),
+  // 有凤来仪·收尾（2026-11-19 接入，与原一键全套并存）
+  ...createTasksYoufengFinish(deps),
   // 批量兑换码（2026-10-17 接入；不进 flexibleTaskGroups，仅页面手动入口）
   ...createTasksRedeemCode(deps),
   // 逍遥津已于 2026-09-26 活动结束后下线（UI 已摘除；源码与测试保留在

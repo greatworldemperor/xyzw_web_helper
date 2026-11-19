@@ -1,12 +1,11 @@
-# L2 · 有凤来仪（临时活动，2026-11-13）
+# L2 · 有凤来仪（临时活动，2026-11-13 接入 / 11-19 收尾）
 
-> 实现：`src/utils/batch/tasksYoufengLaiyi.js`（单按钮「一键全套」）
-> 抓包：`local-data/youfenglaiyi/youfenglaiyi.jsonl`（runtime-analysis jsonl 89 帧 / SEND 42，
-> 9736服 野副主任-2-436671995；`mail_*` 6 帧是穿插领的邮件奖励，与本活动无关）
-> 解码：skill `xyzw-protocol-re` 全量解码 + SEND 逐字节复现 **38/38 精确、0 失败**
-> （另 4 帧是 1 字节明文心跳，属预期）
-> 测试：`test/youfengLaiyi.test.js`（6 例：常量 / 纯函数 / 多轮闭环收敛）
-> UI：批量页「临时活动」tab 单按钮 + 自由模板「临时活动」分组
+> 一键全套：`src/utils/batch/tasksYoufengLaiyi.js`（按钮「有凤来仪·一键全套」，2026-11-13）
+> 收尾：`src/utils/batch/tasksYoufengFinish.js`（按钮「有凤来仪·收尾」，2026-11-19）
+> 抓包：`local-data/youfenglaiyi/youfenglaiyi.jsonl`（89 帧，一键全套）
+>   · `local-data/youfenglaiyi/xyzw-runtime-wss-2026-11-19T15-29-30-052Z.jsonl`（107 帧，收尾，SEND 39/39 精确）
+> 测试：`test/youfengLaiyi.test.js` · `test/youfengFinish.test.js`
+> UI：批量页「临时活动」tab 两个按钮 + 自由模板「临时活动」分组两个任务；**两者独立并存**。
 > 状态：✅ 已接线；**未实机跑批**，上线前建议单号试跑一次
 
 ## 一、活动 ID（前缀 `261113x`，抓包实证）
@@ -81,9 +80,37 @@
 - 构建：`vite build --outDir <全新目录> --minify false`（⚠️ 别对已有产物目录加 `--emptyOutDir`，
   会被 WorkBuddy safe-delete 保护拦下，报 `SAFE_DELETE_BULK_CONFIRM_REQUIRED`，不是代码问题）。
 
-## 六、活动结束清理（按先例）
+## 六、收尾阶段（2026-11-19 新按钮「有凤来仪·收尾」）
 
-移除页面「临时活动」tab 的新 `n-space` + `flexibleTemplate.js` 的任务项；
-`tasksYoufengLaiyi.js` / 本文档 / `test/youfengLaiyi.test.js` 保留作历史。
-下期轮换：改 `tasksYoufengLaiyi.js` 顶部常量（签到 ID / goodsId / 战令 actId / 券 ID /
-累计档中心 ID / 任务序号范围）即可。
+抓包 `xyzw-runtime-wss-2026-11-19T15-29-30-052Z.jsonl`（107 帧 / SEND 47，
+9738服 momo381-1，SEND **39/39 逐字节精确、0 失败**）。master 手动操作的实证时序：
+
+| # | 命令 | 参数 | 产出 |
+|---|---|---|---|
+| ① | `activity_claimlotterycumulative` | **id 72~82 连续 11 档** | 券 5295 ×1~2 + 材料 5297 ×2~5；id 77/82 额外 1013 ×5 |
+| ② | `activity_lottery` | 10,1,1,1,1 | 券 14→0，lotteryNum 103→107 |
+| ③ | `activity_claimlotterycumulative` | id 82（抽奖后解锁） | 券 ×2 + 5297 ×5 + 1013 ×5 |
+| ④ | `warorderget`→`taskclaim{261113151}`→`rewardclaim` | 各 1 帧 | 5294 ×800；等级奖给券 ×1 |
+| ⑤ | `fight_endlevel{levelId:4884,…}`→`fight_startlevel{}` | — | 金币 438400 + 道具 2001 ×1 |
+| ⑥ | `activity_exchange{2611136,261113606,2}` | 2 份 | 1023 ×20（耗 5296 ×2，每份 1 个） |
+| ⑦ | `activity_lottery` | 1,1,1 | lotteryNum 108→110 |
+| ⑧ | `activity_exchange{2611133,261113302,9}` | 9 份 | 15001 ×45000（耗 5297 ×45，每份 5 个） |
+| ⑨ | `fight_endlevel{4885}`→`fight_startlevel{}` | — | 金币 438500 + 道具 2002 ×1 |
+
+**关键结论**：
+- 🔴 战令**只领 151**：快照里 `141~150` 已领，`152~159` 虽 complete=107 但门槛更高会拒。
+- 累计奖起点是 **72**（不是一键全套里的 68）——后期档位随抽奖次数解锁而递增。
+- 兑换份数按材料余额算：A = `floor(5296/1)`，B = `floor(5297/5)`；抓包实证 A×2 / B×9。
+- **打关卡刻意不自动化**：抓包里 `fight_endlevel`（带 32 位 outputCode）**先于** `fight_startlevel`，
+  当前关 battleData 在抓包窗口外拿不到；项目虽有 `src/utils/pushLevel/` 能合成战报，
+  但顺序对不上、且属真实战斗提交（失败卡进度）。**打关卡保持手动**，文案已注明。
+
+实现：`tasksYoufengFinish.js` 全程用 `role.items` 绝对快照纠正券/材料余额，
+兑换按余额算份数、0 材料跳过；已领累计档跨轮累积不重发。原「一键全套」模块与按钮**一行未动**。
+
+## 七、活动结束清理（按先例）
+
+移除页面「临时活动」tab 的两个 `n-space` + `flexibleTemplate.js` 的两个任务项；
+`tasksYoufengLaiyi.js` / `tasksYoufengFinish.js` / 本文档 / 两份测试保留作历史。
+下期轮换：改 `tasksYoufengLaiyi.js` 顶部常量（一键全套）与 `tasksYoufengFinish.js` 顶部常量
+（累计奖起点 / 战令 151 / 兑换 activityId·goodsId·成本）即可。
