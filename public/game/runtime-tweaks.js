@@ -57,7 +57,7 @@
   "use strict"
 
   var STORAGE_KEY = "xyzwGameTweaks"
-  var VERSION = "20261124.4"
+  var VERSION = "20261124.5"
   var MODULE_POLL_INTERVAL = 500
   var MODULE_POLL_MAX = 120 // 500ms * 120 = 60s
 
@@ -166,6 +166,7 @@
     lastBattleSpeedAt: null,
     nightmareCachedBosses: [],
     nightmareAttrHeroes: 0,
+    nightmareLastPullAt: 0,
     nightmareSwaps: 0,
     lastNightmareSwapAt: null,
   }
@@ -523,6 +524,53 @@
       })
   }
 
+  // 主动拉取权威属性：直接调 FightService.startLevel({})（与挂机推关同一调用，空请求体读当前关）。
+  // 响应 leftTeam 带全套权威属性；游戏自身流程会跑完这场推关（与自动循环等价，仅提前）。
+  // 节流 3s：防连点；失败静默（未登录/模块未就绪），被动推关循环兜底。
+  var PULL_THROTTLE_MS = 3000
+  function pullAuthoritativeAttributes(reason) {
+    if (!cfg.nightmareRealSim.enabled) return
+    var now = Date.now()
+    if (now - status.nightmareLastPullAt < PULL_THROTTLE_MS) return
+    status.nightmareLastPullAt = now
+    try {
+      var dataIndex = requireModule("data-index")
+      var FS = dataIndex && dataIndex.FightService
+      if (!FS || typeof FS.startLevel !== "function") return
+      var p = FS.startLevel({})
+      if (!p || typeof p.then !== "function") return
+      p.then(
+        function (resp) {
+          try {
+            var data = resp
+            if (data && data._rawData) data = data._rawData
+            else if (data && data.rawData) data = data.rawData
+            else if (data && typeof data.getData === "function") data = data.getData()
+            var bd = data && data.battleData
+            if (!bd || !hasAuthoritativeLeftTeam(bd)) return
+            var added = indexRealBattleHeroes("pull:" + reason, bd)
+            status.nightmareAttrHeroes = Object.keys(nightmareHeroAttrIndex).length
+            log(
+              "主动拉取权威属性完成(" +
+                reason +
+                ")：属性库 " +
+                status.nightmareAttrHeroes +
+                " 将" +
+                (added > 0 ? "（+" + added + " 新）" : ""),
+            )
+          } catch (e) {
+            /* 提取失败不影响主流程 */
+          }
+        },
+        function () {
+          /* startLevel 失败（未登录/推关不可用）静默，被动循环兜底 */
+        },
+      )
+    } catch (e) {
+      /* 模块未就绪静默跳过 */
+    }
+  }
+
   // createBattle 拦截桩入口：
   //   无 mode 帧带权威属性（挂机推关等）→ 纯属性库收割；
   //   mode=37 → 缓存真实数据 + 建属性索引；mode=14 十殿房 → 合成 mode37。
@@ -531,6 +579,10 @@
     if (!cfg.nightmareRealSim.enabled) return
     var bd = opts && opts.battleData
     if (!bd || typeof bd !== "object") return
+    // 冷库预热：本会话第一场战斗就主动拉一次，模拟战斗开打前属性库已就绪
+    if (Object.keys(nightmareHeroAttrIndex).length === 0) {
+      pullAuthoritativeAttributes("prewarm")
+    }
     var mode = Number(bd.mode)
     if (!isFinite(mode)) {
       // 挂机推关等无 mode 真实战斗：响应 leftTeam 带全套权威属性（与十殿真实战斗同源同值，
@@ -585,6 +637,10 @@
       opts.battleData = synth.battleData
       status.nightmareSwaps++
       status.lastNightmareSwapAt = new Date().toISOString()
+      // 属性有缺口时主动拉一次（3s 节流）：新拉到的数据服务后续模拟
+      if (synth.enrichStat.enriched < synth.enrichStat.total) {
+        pullAuthoritativeAttributes("sim缺口" + (synth.enrichStat.total - synth.enrichStat.enriched) + "将")
+      }
       log(
         "十殿模拟战斗(boss " +
           targetBoss +
@@ -735,6 +791,10 @@
       deepClonePreserveProto: deepClonePreserveProto,
       isNightmareSimBattle: isNightmareSimBattle,
       extractNightmareBossId: extractNightmareBossId,
+      setPullThrottleMs: function (ms) {
+        PULL_THROTTLE_MS = Number(ms) || 0
+      },
+      pullAuthoritativeAttributes: pullAuthoritativeAttributes,
     },
   }
 

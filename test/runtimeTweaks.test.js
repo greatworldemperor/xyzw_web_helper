@@ -583,6 +583,89 @@ test("nightmareRealSim: 无 mode 帧带权威属性 → 被动收割属性库（
   assert.equal(swapped.leftTeam.team[0].attribute["51"], 0.8);
 });
 
+test("nightmareRealSim: 冷库预热主动拉取（FightService.startLevel）+ 热库不重复拉", async () => {
+  const stub = makeRequireStub();
+  const startLevelCalls = [];
+  const baseRequire = stub.requireFn;
+  stub.requireFn = (name) => {
+    if (name === "data-index") {
+      return {
+        FightService: {
+          startLevel: () => {
+            startLevelCalls.push(Date.now());
+            return Promise.resolve({ rawData: { battleData: makePushBattle() } });
+          },
+        },
+      };
+    }
+    return baseRequire(name);
+  };
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  api.applyNow();
+  runIntervals();
+  const inst = new stub.ClientBattleLauncher();
+
+  // 冷库：第一场战斗（mode37 真实）触发 prewarm 拉取；其自身数据也入索引
+  inst.createBattle({ timeScale: 1, battleData: makeRealBattle(1) });
+  assert.equal(startLevelCalls.length, 1);
+  await new Promise((r) => setImmediate(r)); // 等拉取 promise 落地
+  assert.equal(api.status.nightmareAttrHeroes, 2); // boss1 的 116 + 推关响应的 116/501 → 去重后 2 将
+
+  // 热库：第二场真实战斗不再拉
+  inst.createBattle({ timeScale: 1, battleData: makeRealBattle(2) });
+  assert.equal(startLevelCalls.length, 1);
+});
+
+test("nightmareRealSim: 模拟战斗属性缺口触发主动拉取，新数据服务后续模拟", async () => {
+  const stub = makeRequireStub();
+  const startLevelCalls = [];
+  const baseRequire = stub.requireFn;
+  stub.requireFn = (name) => {
+    if (name === "data-index") {
+      return {
+        FightService: {
+          startLevel: () => {
+            startLevelCalls.push(Date.now());
+            return Promise.resolve({ rawData: { battleData: makePushBattle() } });
+          },
+        },
+      };
+    }
+    return baseRequire(name);
+  };
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  api.applyNow();
+  runIntervals();
+  const inst = new stub.ClientBattleLauncher();
+
+  // 第一场模拟：冷库 → prewarm 拉取（1 次）；本场合成时索引仍空（属性 0/1），缺口拉取被 3s 节流挡住
+  inst.createBattle({ timeScale: 1, battleData: makeSimBattle(1) });
+  assert.equal(startLevelCalls.length, 1);
+  const swapped1 = stub.calls.battleCreations[0].opts.battleData;
+  assert.equal(swapped1.mode, 37);
+  assert.notEqual(swapped1.leftTeam.team[0].speed, 405); // 本场没赶上（拉取是异步的，fixture 无 speed 键）
+  await new Promise((r) => setImmediate(r));
+  assert.equal(api.status.nightmareAttrHeroes, 2); // 拉取落地：116 + 501
+
+  // 关掉节流，验证缺口拉取：换 hero 999（不在库）上场 → 缺口触发拉取，
+  // 但拉取返回的是推关阵容（116/501）——999 不在推关阵容里，拉不到他
+  api._internal.setPullThrottleMs(0);
+  const sim2 = makeSimBattle(2);
+  sim2.leftTeam.team[0] = { id: 999, type: 0 };
+  inst.createBattle({ timeScale: 1, battleData: sim2 });
+  assert.equal(startLevelCalls.length, 2); // 缺口 → 主动拉
+  await new Promise((r) => setImmediate(r));
+  assert.equal(api.status.nightmareAttrHeroes, 2); // 推关阵容没有 999 → 库不变（拉取只补推关阵容英雄）
+
+  // 下一场带 501（推关阵容英雄）的模拟 → 属性回填生效
+  const sim3 = makeSimBattle(2);
+  sim3.leftTeam.team[0] = { id: 501, type: 0 };
+  inst.createBattle({ timeScale: 1, battleData: sim3 });
+  const swapped3 = stub.calls.battleCreations[2].opts.battleData;
+  assert.equal(swapped3.leftTeam.team[0].speed, 620); // 推关来源的权威 speed
+  assert.equal(swapped3.leftTeam.team[0].attribute["51"], 0.8); // 推关来源的权威 attribute
+});
+
 test("nightmareRealSim: 同 id 重复经过不重复克隆；属性库最新优先；nightmareStatus 摘要可用", () => {
   const stub = makeRequireStub();
   const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
