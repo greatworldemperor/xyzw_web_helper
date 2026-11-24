@@ -45,6 +45,7 @@ function makeSandbox({ search = "", storage = {}, requireFn = null } = {}) {
     api: window.__xyzwGameTweaks,
     window,
     storage,
+    sandbox,
     intervals,
     runIntervals: () => {
       const fns = [...intervals];
@@ -224,4 +225,338 @@ test("单开 index.html 与多开 multi-game.html 均已接线 runtime-tweaks", 
   const cocosIdx = multiGameHtml.indexOf("cocos2d-js-min.a5841.js");
   const tweaksIdx = multiGameHtml.indexOf("runtime-tweaks.js");
   assert.ok(cocosIdx !== -1 && tweaksIdx !== -1 && cocosIdx < tweaksIdx);
+});
+
+// ---------- nightmareRealSim：十殿模拟战斗 → 真实战斗数据 ----------
+// 抓包基线（docs/http_nightmare_challenge，2026-11-24）：
+//   真实战斗 mode=37（nmext_startboss），rightTeam 占位怪 level 编码 331+BBB(+S)
+//   模拟战斗 mode=14（PKRoom nM=1），rightTeam 同款占位怪
+
+function makeRealBattle(bossNo) {
+  // 抓包基线：boss1 seed=4667（怪 1000101/1000102 lv 3310011 + 本体 10001 lv 331001）、
+  // boss2 seed=9524（1000201/1000202 lv 3310021 + 本体 10002 lv 3310024）。
+  // 其余关按同编码规则构造（十殿共 8 关）：331+BBB(+S)，怪 1000BB01/1000BB02/10000+BB。
+  const pad = String(bossNo).padStart(3, "0");
+  const id = 1795530783510038 + bossNo;
+  const seed = bossNo === 1 ? 4667 : bossNo === 2 ? 9524 : 4667 + bossNo * 100;
+  const lvWave = Number("331" + pad + "1");
+  const lvBoss = bossNo === 2 ? 3310024 : Number("331" + pad);
+  const m1 = 1000000 + bossNo * 100 + 1;
+  const m2 = 1000000 + bossNo * 100 + 2;
+  const mBoss = 10000 + bossNo;
+  return {
+    id,
+    mode: 37,
+    randomSeed: seed,
+    version: 240524,
+    leftTeam: {
+      roleId: 139080738,
+      team: {
+        0: {
+          id: 116,
+          type: 0,
+          level: 710,
+          attribute: { 53: 0.35 },
+          speed: 405,
+          enchantMap: {},
+          redQuenchCnt: 2,
+          enchantGroupCnt: 1,
+        },
+      },
+    },
+    rightTeam: {
+      team: {
+        10: { id: m1, type: 1, level: lvWave, attack: 0, hp: 0 },
+        11: { id: m2, type: 1, level: lvWave, attack: 0, hp: 0 },
+        13: { id: mBoss, type: 1, level: lvBoss, attack: 0, hp: 0 },
+      },
+    },
+    result: { id, seed, totalFrame: 139 },
+  };
+}
+
+function makeSimBattle(bossNo) {
+  // 对应抓包 PKRoom_FightNotify：mode=14，同款十殿占位怪（模拟哪关，rightTeam level 就编码哪关）
+  const bossNo2 = bossNo === 2;
+  return {
+    id: bossNo2 ? 1795530878088 : 1795530851776,
+    mode: 14,
+    randomSeed: bossNo2 ? 883 : 8600,
+    version: 240524,
+    leftTeam: { roleId: 139080738, team: { 0: { id: 116, type: 0 } } },
+    rightTeam: {
+      team: {
+        10: { id: bossNo2 ? 1000201 : 1000101, type: 1, level: bossNo2 ? 3310021 : 3310011, attack: 0, hp: 0 },
+        13: { id: bossNo2 ? 10002 : 10001, type: 1, level: bossNo2 ? 3310024 : 331001, attack: 0, hp: 0 },
+      },
+    },
+    result: { id: bossNo2 ? 1795530878088 : 1795530851776, seed: bossNo2 ? 883 : 8600 },
+  };
+}
+
+test("normalizeConfig: nightmareRealSim 默认 {enabled:true, rerollSeed:true, enrichAttributes:true} 且可合并覆盖", () => {
+  const { api } = makeSandbox();
+  const def = api.read().nightmareRealSim;
+  assert.equal(def.enabled, true);
+  assert.equal(def.rerollSeed, true);
+  assert.equal(def.enrichAttributes, true);
+  const merged = api._internal.normalizeConfig({
+    nightmareRealSim: { enabled: false, rerollSeed: false, enrichAttributes: false },
+  }).nightmareRealSim;
+  assert.equal(merged.enabled, false);
+  assert.equal(merged.rerollSeed, false);
+  assert.equal(merged.enrichAttributes, false);
+  // 非法输入不炸、保持默认
+  const bad = api._internal.normalizeConfig({ nightmareRealSim: { enabled: "yes" } }).nightmareRealSim;
+  assert.equal(bad.enabled, true);
+  assert.equal(bad.rerollSeed, true);
+  assert.equal(bad.enrichAttributes, true);
+});
+
+test("isNightmareSimBattle: mode14+十殿占位怪命中，普通 PK 队伍/其他 mode 不误伤", () => {
+  const { api } = makeSandbox();
+  const f = api._internal.isNightmareSimBattle;
+  assert.equal(f(makeSimBattle(1)), true);
+  assert.equal(f(makeRealBattle(1)), false); // mode 37
+  assert.equal(f({ mode: 13, rightTeam: { team: {} } }), false); // 十殿试炼（试炼走 13）
+  assert.equal(
+    f({
+      mode: 14,
+      rightTeam: { team: { 0: { id: 116, type: 0, level: 900, attack: 123 } } },
+    }),
+    false, // 普通 PK 房：对手是真人英雄队伍（type=0）
+  );
+  assert.equal(f({ mode: 14, rightTeam: { team: {} } }), false);
+  assert.equal(f(null), false);
+});
+
+test("isNightmareSimBattle: vm 域内 Map 形态的 team 也命中（类型化实例路径）", () => {
+  const sb = makeSandbox();
+  sb.window.__api = sb.api;
+  const probe = vm.runInContext(
+    `(function (team) { return window.__api._internal.isNightmareSimBattle({ mode: 14, rightTeam: { team } }); })`,
+    sb.sandbox,
+  );
+  const teamMap = vm.runInContext(
+    `new Map([["10", { id: 1000101, type: 1, level: 3310011 }]])`,
+    sb.sandbox,
+  );
+  assert.equal(probe(teamMap), true);
+});
+
+test("extractNightmareBossId: level 编码 331+BBB(+S) → bossId", () => {
+  const { api } = makeSandbox();
+  const f = api._internal.extractNightmareBossId;
+  assert.equal(f(makeRealBattle(1)), 1); // 3310011 → "001"
+  assert.equal(f(makeRealBattle(2)), 2); // 3310021/3310024 → "002"
+  assert.equal(f(makeRealBattle(3)), 3); // 3310031 → "003"（泛化编码）
+  assert.equal(f(makeRealBattle(8)), 8); // 3310081 → "008"（第 8 关）
+  assert.equal(
+    f({ rightTeam: { team: { 10: { id: 116, type: 0, level: 900 } } } }),
+    null,
+  );
+  assert.equal(f(null), null);
+});
+
+test("deepClonePreserveProto: 保留原型链方法与 Map 实例", () => {
+  const sb = makeSandbox();
+  const { api, sandbox } = sb;
+  function Hero() {
+    this.hp = 100;
+  }
+  Hero.prototype.getHp = function () {
+    return this.hp;
+  };
+  const cloned = api._internal.deepClonePreserveProto(new Hero());
+  assert.equal(cloned.getHp(), 100); // 原型方法存活（类型化实例的关键）
+  assert.equal(cloned.hp, 100);
+
+  const hero2 = new Hero();
+  const cloned2 = api._internal.deepClonePreserveProto(hero2);
+  assert.notEqual(cloned2, hero2);
+
+  const vmMap = vm.runInContext(`new Map([["0", { id: 116 }]])`, sandbox);
+  const clonedMap = api._internal.deepClonePreserveProto(vmMap);
+  const check = vm.runInContext(
+    `(function (m) { return m instanceof Map && m.get("0").id === 116; })`,
+    sandbox,
+  );
+  assert.equal(check(clonedMap), true); // 同域内 instanceof Map 成立
+});
+
+test("nightmareRealSim: mode37 建属性库 → mode14 合成 mode37（reroll + 属性回填）", () => {
+  const stub = makeRequireStub();
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  api.applyNow();
+  runIntervals();
+  assert.equal(api.status.battleSpeedActive, true);
+
+  const inst = new stub.ClientBattleLauncher();
+  const real = makeRealBattle(1);
+  inst.createBattle({ timeScale: 1, battleData: real });
+  assert.deepEqual(
+    api.status.nightmareCachedBosses.map((e) => ({ bossId: e.bossId, seed: e.seed })),
+    [{ bossId: 1, seed: 4667 }],
+  );
+  assert.equal(api.status.nightmareAttrHeroes, 1); // hero 116 已入属性库
+
+  const sim = makeSimBattle(1);
+  inst.createBattle({ timeScale: 1, battleData: sim });
+  const swapped = stub.calls.battleCreations[1].opts.battleData;
+  assert.equal(swapped.mode, 37); // mode 14→37
+  assert.equal(swapped.result, null); // 不重播服务端旧结果
+  assert.equal(Number.isInteger(swapped.randomSeed), true); // reroll 新种子
+  assert.ok(swapped.randomSeed >= 1000 && swapped.randomSeed <= 9999);
+  assert.notEqual(swapped.id, sim.id); // id 必须换新（防 idBattles 缓存命中）
+  assert.equal(api.status.nightmareSwaps, 1);
+  // 模拟 UI 选的队伍保留，且 hero 116 属性被真实数据回填（跨 realm 对象逐字段比）
+  assert.equal(swapped.leftTeam.team[0].attribute["53"], 0.35);
+  assert.equal(swapped.leftTeam.team[0].speed, 405);
+  assert.equal(swapped.leftTeam.team[0].redQuenchCnt, 2);
+  // 目标关 boss 占位怪 = 模拟战斗自带的（不是真实缓存里的另一关）
+  assert.equal(swapped.rightTeam.team[10].id, 1000101);
+  assert.equal(swapped.rightTeam.team[10].level, 3310011);
+  assert.equal(swapped.rightTeam.team[13].id, 10001);
+  // 官方 sim battleData 本体不被污染
+  assert.equal(sim.mode, 14);
+  assert.equal(sim.randomSeed, 8600);
+  // 合成后的 mode37 照常吃加速
+  assert.equal(stub.calls.battleCreations[1].opts.timeScale, 100);
+});
+
+test("nightmareRealSim: createBattleById 同样命中（服务端 launcher 路径）", () => {
+  const stub = makeRequireStub();
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  api.applyNow();
+  runIntervals();
+  const inst = new stub.ServerBattleLauncher();
+  inst.createBattleById({ battleData: makeRealBattle(2) }); // 无 timeScale 也要缓存
+  assert.equal(api.status.nightmareCachedBosses.length, 1);
+  assert.equal(api.status.nightmareCachedBosses[0].bossId, 2);
+  assert.equal(api.status.nightmareCachedBosses[0].seed, 9524);
+
+  const sim = makeSimBattle(2);
+  inst.createBattleById({ battleData: sim }); // 无 timeScale 也要合成
+  const swapped = stub.calls.battleCreations[1].opts.battleData;
+  assert.equal(swapped.mode, 37);
+  assert.equal(swapped.result, null);
+  assert.equal(api.status.nightmareSwaps, 1);
+});
+
+test("nightmareRealSim: 属性库按 heroId 跨关共享 —— 没打过的关也能合成（boss 数据来自模拟帧自身）", () => {
+  const stub = makeRequireStub();
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  api.applyNow();
+  runIntervals();
+  const inst = new stub.ClientBattleLauncher();
+
+  inst.createBattle({ timeScale: 1, battleData: makeRealBattle(1) }); // 只打过第 1 关
+  const simB2 = makeSimBattle(2); // 模拟第 2 关（从没真打过）
+  inst.createBattle({ timeScale: 1, battleData: simB2 });
+  const swapped = stub.calls.battleCreations[1].opts.battleData;
+  assert.equal(swapped.mode, 37); // 照样合成——boss 数值由本地怪物表按模拟帧占位怪解析
+  assert.equal(swapped.rightTeam.team[10].id, 1000201); // 第 2 关自己的占位怪，不张冠李戴
+  assert.equal(swapped.rightTeam.team[10].level, 3310021);
+  assert.equal(swapped.leftTeam.team[0].speed, 405); // hero 116 的属性库跨关生效
+  assert.equal(api.status.nightmareSwaps, 1);
+});
+
+test("nightmareRealSim: rerollSeed=false 保留原 seed（同输入可复现，便于对照）", () => {
+  const stub = makeRequireStub();
+  const { api, runIntervals } = makeSandbox({
+    requireFn: stub.requireFn,
+    storage: {
+      xyzwGameTweaks: JSON.stringify({ nightmareRealSim: { rerollSeed: false } }),
+    },
+  });
+  api.applyNow();
+  runIntervals();
+  const inst = new stub.ClientBattleLauncher();
+  inst.createBattle({ timeScale: 1, battleData: makeSimBattle(1) });
+  const swapped = stub.calls.battleCreations[0].opts.battleData;
+  assert.equal(swapped.mode, 37);
+  assert.equal(swapped.randomSeed, 8600); // 保留原 seed
+  assert.equal(swapped.result, null); // result 仍清空，交给引擎重算
+});
+
+test("nightmareRealSim: 零真实战斗也能合成（属性不回填）；enabled=false 原样放行", () => {
+  // 零缓存：直接模拟 → 照样合成，只是没有属性增强
+  const stubA = makeRequireStub();
+  const a = makeSandbox({ requireFn: stubA.requireFn });
+  a.api.applyNow();
+  a.runIntervals();
+  const simA = makeSimBattle(1);
+  new stubA.ClientBattleLauncher().createBattle({ timeScale: 1, battleData: simA });
+  const swappedA = stubA.calls.battleCreations[0].opts.battleData;
+  assert.equal(swappedA.mode, 37);
+  assert.equal(swappedA.result, null);
+  assert.equal(a.api.status.nightmareSwaps, 1);
+  assert.equal(a.api.status.nightmareAttrHeroes, 0);
+  // 没有属性库 → attribute 保持空（系统性略弱，但可跑）；fixture 无该键则为 undefined
+  assert.ok(
+    swappedA.leftTeam.team[0].attribute === undefined ||
+      Object.keys(swappedA.leftTeam.team[0].attribute).length === 0,
+  );
+
+  // 打一场真实战斗后，下一场模拟的对应英雄即被回填
+  new stubA.ClientBattleLauncher().createBattle({ timeScale: 1, battleData: makeRealBattle(1) });
+  const simA2 = makeSimBattle(1);
+  new stubA.ClientBattleLauncher().createBattle({ timeScale: 1, battleData: simA2 });
+  assert.equal(stubA.calls.battleCreations[1].opts.battleData.leftTeam.team[0].speed, 405);
+
+  // enabled=false：缓存与合成都发生不了
+  const stubB = makeRequireStub();
+  const b = makeSandbox({
+    requireFn: stubB.requireFn,
+    storage: {
+      xyzwGameTweaks: JSON.stringify({ nightmareRealSim: { enabled: false } }),
+    },
+  });
+  b.api.applyNow();
+  b.runIntervals();
+  const realB = makeRealBattle(1);
+  const simB = makeSimBattle(1);
+  const inst = new stubB.ClientBattleLauncher();
+  inst.createBattle({ timeScale: 1, battleData: realB });
+  inst.createBattle({ timeScale: 1, battleData: simB });
+  assert.equal(b.api.status.nightmareCachedBosses.length, 0);
+  assert.equal(stubB.calls.battleCreations[1].opts.battleData, simB); // 引用原样
+  assert.equal(b.api.status.nightmareSwaps, 0);
+});
+
+test("nightmareRealSim: 同 id 重复经过不重复克隆；属性库最新优先；nightmareStatus 摘要可用", () => {
+  const stub = makeRequireStub();
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  api.applyNow();
+  runIntervals();
+  const inst = new stub.ClientBattleLauncher();
+  const real = makeRealBattle(1);
+  inst.createBattle({ timeScale: 1, battleData: real });
+  inst.createBattle({ timeScale: 1, battleData: real }); // client+server 双 launcher 场景
+  assert.equal(api.status.nightmareSwaps, 0);
+  assert.equal(api.status.nightmareAttrHeroes, 1);
+
+  // 同一英雄新一场真实战斗（属性变化）→ 索引取最新
+  const realNew = makeRealBattle(3);
+  realNew.leftTeam.team[0].speed = 999;
+  realNew.leftTeam.team[0].attribute = { 53: 0.9 };
+  inst.createBattle({ timeScale: 1, battleData: realNew });
+  assert.equal(api.status.nightmareCachedBosses.length, 2);
+
+  const sim = makeSimBattle(2); // 模拟第 2 关，队伍含 hero 116
+  inst.createBattle({ timeScale: 1, battleData: sim });
+  const swapped = stub.calls.battleCreations[2].opts.battleData;
+  assert.equal(swapped.leftTeam.team[0].speed, 999); // 最新属性
+  assert.deepEqual(swapped.leftTeam.team[0].attribute, { 53: 0.9 });
+
+  const st = api.nightmareStatus();
+  assert.equal(st.enabled, true);
+  assert.equal(st.enrichAttributes, true);
+  assert.deepEqual(
+    st.cachedBosses.map((e) => e.bossId),
+    [1, 3],
+  );
+  assert.equal(st.attrHeroes, 1);
+  assert.equal(st.swaps, 1);
+  assert.ok(st.lastSwapAt);
 });

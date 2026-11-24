@@ -19,6 +19,27 @@
  *     组件创建与 init（_getInstance 首次访问同步跑 onLoad），打乱游戏时序导致切号后
  *     _battleFactory=null 崩溃（PAUSE_BATTLE of null）。v3 只 hook 类原型，绝不触碰
  *     instance；console 打印每次创建的 battleData.mode，供 excludeModes 精确排除。
+ *  4. nightmareRealSim — 十殿(星级挑战)内置模拟战斗合成为真实规则战斗（2026-11-24/25，抓包实证）。
+ *     官方模拟战斗走 PKRoom(nM=1)：服务端按通用 PK 规则算 mode=14 + memos 帧日志回放，
+ *     与真实挑战(nmext_startboss, mode=37, 客户端 Passthrough 本地演算)结构性不一致（帧长 361 vs 139），
+ *     且模拟 UI 有资源异常（icons 缺 heads/heroes/zhouyu11、attackScore=null）。
+ *     实测 mode14/PKRoom 全链路（calcteam/FightNotify）从不携带 attribute/speed/enchantMap；
+ *     唯一权威来源是真实挑战响应的 leftTeam。
+ *     合成方案（v3，2026-11-25 按 master 需求改为调阵容+reroll 为主）：
+ *       拦截 mode=14 十殿房 → 就地改造成 mode=37：
+ *         mode 14→37（客户端引擎的星级挑战规则完整存在，真实战斗即本地 Passthrough 跑）
+ *         id 换新（防 ServerBattleLauncher idBattles 缓存命中）
+ *         randomSeed 每次重掷（rerollSeed=true 默认；false 则保留原 seed 便于对照）
+ *         result 清 null（引擎跑完自己生成，不重播服务端旧结果）
+ *         leftTeam/rightTeam 原样保留 = 模拟 UI 选的队伍 + 目标关正确 boss（boss 数值本就不在
+ *         battleData 里，占位怪由客户端本地怪物表按 id+level 解析——真实战斗同机制）
+ *       属性增强：真实挑战(mode=37)经过时按 heroId 建属性索引（attribute/speed/enchantMap/
+ *         redQuenchCnt/enchantGroupCnt，全关共享，最新优先）；合成时按 heroId 回填。
+ *         打过真实挑战的英雄=完整权威属性；没打过的=基础面板数值（无加成属性、speed=0，
+ *         系统性略弱，阵容相对比较仍可用）。零真实战斗也能直接合成，真打只提升保真度。
+ *     局限：PKRoom HUD 记分仍走服务端 mode14 结果，可能与画面不一致（纯展示）；
+ *     若官方把"Requested Playback"写死为 Replay（不读 mode），画面会空白——届时 patch
+ *     bundle 内 INSPECT_PLAYBACK 决策函数。enabled=false 一律原样放行，绝不弄挂游戏。
  *
  * 注入方式：游戏本体 bundle（game/index.*.jsc 解密后 eval 执行）自带模块加载器
  * window.__require，本脚本在 cc 引擎加载后立即 hook 引擎音频，然后轮询模块就绪再操作。
@@ -32,7 +53,7 @@
   "use strict"
 
   var STORAGE_KEY = "xyzwGameTweaks"
-  var VERSION = "20261002.3"
+  var VERSION = "20261124.3"
   var MODULE_POLL_INTERVAL = 500
   var MODULE_POLL_MAX = 120 // 500ms * 120 = 60s
 
@@ -64,6 +85,14 @@
         // console 会打印每次创建战斗的 mode 值，定位十殿的数字后可精确排除其它类型。
         excludeModes: [],
       },
+      nightmareRealSim: {
+        // 十殿(星级挑战)内置模拟战斗 → 合成真实规则战斗（见文件头注释 4）
+        enabled: true,
+        // true = 每场重掷 randomSeed（反复测试看分布）；false = 保留原 seed（同输入可复现，便于对照）
+        rerollSeed: true,
+        // true = 按 heroId 从真实战斗缓存回填 attribute/speed/enchantMap（打过的英雄=权威属性）
+        enrichAttributes: true,
+      },
     }
   }
 
@@ -85,6 +114,13 @@
       if (isFinite(n)) base.battleSpeed.speed = Math.min(100, Math.max(1, n))
       if (Array.isArray(bs.excludeModes))
         base.battleSpeed.excludeModes = bs.excludeModes.map(Number).filter(isFinite)
+    }
+    if (raw.nightmareRealSim && typeof raw.nightmareRealSim === "object") {
+      var nrs = raw.nightmareRealSim
+      if (typeof nrs.enabled === "boolean") base.nightmareRealSim.enabled = nrs.enabled
+      if (typeof nrs.rerollSeed === "boolean") base.nightmareRealSim.rerollSeed = nrs.rerollSeed
+      if (typeof nrs.enrichAttributes === "boolean")
+        base.nightmareRealSim.enrichAttributes = nrs.enrichAttributes
     }
     return base
   }
@@ -111,6 +147,11 @@
   }
 
   var cfg = readConfig()
+  // 十殿真实战斗缓存（按 bossId 分桶，作为逐英雄属性库的数据源；模块级变量，不进 status）
+  var nightmareCacheByBoss = {}
+  // 逐英雄权威属性索引：heroId → { attribute, enchantMap, speed, redQuenchCnt, enchantGroupCnt, bossId }
+  // 数据源 = 所有已缓存的真实战斗 leftTeam；同一英雄多场时最新覆盖。
+  var nightmareHeroAttrIndex = {}
   var status = {
     engineHook: null, // { music, sound } 引擎 hook 安装结果
     moduleApplied: false,
@@ -119,6 +160,10 @@
     battleSpeedActive: false,
     battleSpeedSets: 0,
     lastBattleSpeedAt: null,
+    nightmareCachedBosses: [],
+    nightmareAttrHeroes: 0,
+    nightmareSwaps: 0,
+    lastNightmareSwapAt: null,
   }
 
   // ---------- 安全访问游戏模块加载器 ----------
@@ -260,6 +305,257 @@
     return true
   }
 
+  // ---------- 3.5) 十殿模拟战斗 → 真实战斗数据替换（nightmareRealSim） ----------
+
+  // 深克隆（保留原型链）：battleData 是类型化实例（options.getExt 等方法的宿主），
+  // 克隆必须 Object.create(proto) 保方法，Map/Set 保实例（2026-11-24，与 模拟对战.js Utils.deepClone 同策略）。
+  function deepClonePreserveProto(value, cache) {
+    if (value === null || typeof value !== "object") return value
+    if (!cache) cache = new WeakMap()
+    if (cache.has(value)) return cache.get(value)
+    if (value instanceof Date) return new Date(value.getTime())
+    if (value instanceof RegExp) return new RegExp(value.source, value.flags)
+    if (typeof Map === "function" && value instanceof Map) {
+      var cloneMap = new Map()
+      cache.set(value, cloneMap)
+      value.forEach(function (mv, mk) {
+        cloneMap.set(deepClonePreserveProto(mk, cache), deepClonePreserveProto(mv, cache))
+      })
+      return cloneMap
+    }
+    if (typeof Set === "function" && value instanceof Set) {
+      var cloneSet = new Set()
+      cache.set(value, cloneSet)
+      value.forEach(function (sv) {
+        cloneSet.add(deepClonePreserveProto(sv, cache))
+      })
+      return cloneSet
+    }
+    if (Array.isArray(value)) {
+      var arr = new Array(value.length)
+      cache.set(value, arr)
+      for (var i = 0; i < value.length; i++) arr[i] = deepClonePreserveProto(value[i], cache)
+      return arr
+    }
+    var proto = Object.getPrototypeOf(value)
+    var clone = proto === Object.prototype || proto === null ? {} : Object.create(proto)
+    cache.set(value, clone)
+    var keys = Object.keys(value)
+    for (var k = 0; k < keys.length; k++) {
+      clone[keys[k]] = deepClonePreserveProto(value[keys[k]], cache)
+    }
+    return clone
+  }
+
+  // team 字段兼容三种形态：Map / 数组 / 普通对象（抓包实证 "0".."4" 键；类型化实例为 Map）
+  function teamEntriesOf(team) {
+    var entries = []
+    if (!team) return entries
+    if (typeof Map === "function" && team instanceof Map) {
+      team.forEach(function (v) {
+        entries.push(v)
+      })
+    } else if (Array.isArray(team)) {
+      entries = team
+    } else {
+      var keys = Object.keys(team)
+      for (var i = 0; i < keys.length; i++) entries.push(team[keys[i]])
+    }
+    return entries
+  }
+
+  // 命中判定：mode=14 且 rightTeam 全是十殿占位怪（type=1，level 以 331 开头或 id 在 10001~1009999 段）。
+  // 普通 PK 房对手是真人队伍（type=0 带真实数值），不会误伤。
+  function isNightmareSimBattle(bd) {
+    if (!bd || typeof bd !== "object") return false
+    if (Number(bd.mode) !== 14) return false
+    var entries = teamEntriesOf(bd.rightTeam && bd.rightTeam.team)
+    if (!entries.length) return false
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i]
+      if (!e || typeof e !== "object") continue
+      if (Number(e.type) !== 1) continue
+      var lv = String(e.level == null ? "" : e.level)
+      if (lv.indexOf("331") === 0) return true
+      var id = Number(e.id)
+      if (isFinite(id) && id >= 10001 && id <= 1009999) return true
+    }
+    return false
+  }
+
+  // bossId 从 level 编码解析："331" + 3位boss号 (+ 可选波次位)：3310011→1、3310021→2、331001→1
+  function extractNightmareBossId(bd) {
+    try {
+      var entries = teamEntriesOf(bd && bd.rightTeam && bd.rightTeam.team)
+      for (var i = 0; i < entries.length; i++) {
+        var e = entries[i]
+        if (!e || typeof e !== "object") continue
+        var lv = String(e.level == null ? "" : e.level)
+        if (lv.indexOf("331") === 0 && lv.length >= 6) {
+          var boss = Number(lv.slice(3, 6))
+          if (isFinite(boss) && boss > 0) return boss
+        }
+      }
+    } catch (e) {
+      /* 解析失败不影响主流程 */
+    }
+    return null
+  }
+
+  // 把真实战斗 leftTeam 的逐英雄属性入索引（attribute/enchantMap/speed/quench 全关共享，最新优先）
+  function indexRealBattleHeroes(bossId, battleData) {
+    var entries = teamEntriesOf(battleData && battleData.leftTeam && battleData.leftTeam.team)
+    var now = new Date().toISOString()
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i]
+      if (!e || typeof e !== "object") continue
+      var hid = Number(e.id)
+      if (!isFinite(hid) || hid <= 0) continue
+      nightmareHeroAttrIndex[hid] = {
+        attribute: e.attribute,
+        enchantMap: e.enchantMap,
+        speed: e.speed,
+        redQuenchCnt: e.redQuenchCnt,
+        enchantGroupCnt: e.enchantGroupCnt,
+        bossId: bossId,
+        capturedAt: now,
+      }
+    }
+  }
+
+  // 合成 mode37 战斗帧：以官方模拟战斗的 battleData 为基底（队伍/目标关 boss 都是用户要的），
+  // mode 14→37 + id 换新 + reroll seed + result 清空，再按 heroId 回填真实属性。
+  // 客户端引擎的 mode37 规则完整存在（真实战斗就是本地 Passthrough 跑的），boss 数值由
+  // 本地怪物表按占位怪 id+level 解析（真实战斗同机制），因此无需任何真实战斗缓存即可合成。
+  function buildNightmareSyntheticBattle(simBd) {
+    var clone = deepClonePreserveProto(simBd)
+    try {
+      clone.mode = 37
+      clone.id = Date.now() * 1000 + Math.floor(Math.random() * 1000)
+    } catch (e) {
+      /* 改写失败则放行原帧 */
+    }
+    if (cfg.nightmareRealSim.rerollSeed) {
+      try {
+        clone.randomSeed = Math.floor(Math.random() * 9000) + 1000
+      } catch (e) {
+        /* 忽略 */
+      }
+    }
+    try {
+      clone.result = null // 不重播服务端旧结果，交给引擎重算
+    } catch (e) {
+      /* 忽略 */
+    }
+    var enrichStat = { enriched: 0, total: 0 }
+    if (cfg.nightmareRealSim.enrichAttributes) {
+      enrichStat = enrichSyntheticLeftTeam(clone.leftTeam)
+    }
+    return { battleData: clone, enrichStat: enrichStat }
+  }
+
+  // 按 heroId 从真实属性索引回填合成队伍（打过的英雄=权威 attribute/speed/enchantMap）
+  function enrichSyntheticLeftTeam(leftTeam) {
+    var stat = { enriched: 0, total: 0 }
+    var entries = teamEntriesOf(leftTeam && leftTeam.team)
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i]
+      if (!e || typeof e !== "object") continue
+      stat.total++
+      var hid = Number(e.id)
+      var idx = isFinite(hid) && hid > 0 ? nightmareHeroAttrIndex[hid] : null
+      if (!idx) continue
+      try {
+        e.attribute = deepClonePreserveProto(idx.attribute)
+        e.enchantMap = deepClonePreserveProto(idx.enchantMap)
+        e.speed = idx.speed
+        e.redQuenchCnt = idx.redQuenchCnt
+        e.enchantGroupCnt = idx.enchantGroupCnt
+        stat.enriched++
+      } catch (err) {
+        /* 单英雄回填失败不影响其余 */
+      }
+    }
+    return stat
+  }
+
+  function cachedBossList() {
+    return Object.keys(nightmareCacheByBoss)
+      .map(function (k) {
+        var e = nightmareCacheByBoss[k]
+        return {
+          bossId: e.bossId,
+          seed: e.seed,
+          cachedAt: e.cachedAt,
+          battleId: e.id,
+        }
+      })
+      .sort(function (a, b) {
+        return (a.bossId || 0) - (b.bossId || 0)
+      })
+  }
+
+  // createBattle 拦截桩入口：mode=37 → 缓存真实数据 + 建属性索引；mode=14 十殿房 → 合成 mode37。
+  // 放在 timeScale 处理之前：合成后的 mode37 一样吃加速逻辑。
+  function handleNightmareBattle(opts) {
+    if (!cfg.nightmareRealSim.enabled) return
+    var bd = opts && opts.battleData
+    if (!bd || typeof bd !== "object") return
+    var mode = Number(bd.mode)
+    if (mode === 37) {
+      // 同一场战斗可能经 client/server 两个 launcher 各创建一次：按 id 去重
+      var bid = bd.id != null ? String(bd.id) : ""
+      var bossId = extractNightmareBossId(bd)
+      var cacheKey = bossId != null ? String(bossId) : "unknown"
+      var existed = nightmareCacheByBoss[cacheKey]
+      if (existed && existed.id === bid) return
+      nightmareCacheByBoss[cacheKey] = {
+        battleData: deepClonePreserveProto(bd),
+        id: bid,
+        bossId: bossId,
+        seed: bd.randomSeed,
+        cachedAt: new Date().toISOString(),
+      }
+      indexRealBattleHeroes(bossId, nightmareCacheByBoss[cacheKey].battleData)
+      status.nightmareCachedBosses = cachedBossList()
+      status.nightmareAttrHeroes = Object.keys(nightmareHeroAttrIndex).length
+      log(
+        "十殿真实战斗已缓存: bossId=" +
+          bossId +
+          " seed=" +
+          bd.randomSeed +
+          " id=" +
+          bid +
+          "（属性库 " +
+          status.nightmareAttrHeroes +
+          " 将）",
+      )
+      return
+    }
+    if (mode === 14 && isNightmareSimBattle(bd)) {
+      var targetBoss = extractNightmareBossId(bd)
+      var synth = buildNightmareSyntheticBattle(bd)
+      opts.battleData = synth.battleData
+      status.nightmareSwaps++
+      status.lastNightmareSwapAt = new Date().toISOString()
+      log(
+        "十殿模拟战斗(boss " +
+          targetBoss +
+          ") → 已合成 mode37 真实规则战斗（seed=" +
+          synth.battleData.randomSeed +
+          "，属性增强 " +
+          synth.enrichStat.enriched +
+          "/" +
+          synth.enrichStat.total +
+          " 将" +
+          (synth.enrichStat.enriched < synth.enrichStat.total
+            ? "；未覆盖英雄无权威属性，可真打一次补全"
+            : "") +
+          "）",
+      )
+    }
+  }
+
   function hookBattleLauncherClass(ClassRef, label, speed, excludeModes) {
     if (!ClassRef || !ClassRef.prototype) return false
     var proto = ClassRef.prototype
@@ -273,10 +569,13 @@
         proto[fnName] = function () {
           try {
             var opts = arguments[0]
-            if (opts && typeof opts === "object" && "timeScale" in opts) {
-              var bd = opts.battleData || {}
-              var mode = bd.mode
-              if (shouldSpeedMode(mode, excludeModes)) {
+            if (opts && typeof opts === "object") {
+              // nightmareRealSim：mode37 缓存 / mode14 十殿房整帧替换（先于加速，替换后的数据一样吃 timeScale）
+              handleNightmareBattle(opts)
+              if ("timeScale" in opts) {
+                var bd = opts.battleData || {}
+                var mode = bd.mode
+                if (shouldSpeedMode(mode, excludeModes)) {
                 log(
                   "battle 创建[" +
                     label +
@@ -302,6 +601,7 @@
                     opts.timeScale +
                     "）",
                 )
+              }
               }
             }
           } catch (e) {
@@ -368,11 +668,26 @@
       return applyModuleLevel()
     },
     status: status,
+    // 十殿合成状态摘要（nightmareRealSim 调试用）
+    nightmareStatus: function () {
+      return {
+        enabled: cfg.nightmareRealSim.enabled,
+        rerollSeed: cfg.nightmareRealSim.rerollSeed,
+        enrichAttributes: cfg.nightmareRealSim.enrichAttributes,
+        cachedBosses: status.nightmareCachedBosses || [],
+        attrHeroes: Object.keys(nightmareHeroAttrIndex).length,
+        swaps: status.nightmareSwaps,
+        lastSwapAt: status.lastNightmareSwapAt,
+      }
+    },
     // 测试钩子（纯函数）
     _internal: {
       normalizeConfig: normalizeConfig,
       shouldSpeedMode: shouldSpeedMode,
       defaultConfig: defaultConfig,
+      deepClonePreserveProto: deepClonePreserveProto,
+      isNightmareSimBattle: isNightmareSimBattle,
+      extractNightmareBossId: extractNightmareBossId,
     },
   }
 
