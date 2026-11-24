@@ -41,6 +41,11 @@
  *         最新优先，仅新英雄入库时打日志）；mode=37 真实挑战同样入索引。
  *         合成时按 heroId 回填。打过/上过推关的英雄=完整权威属性；没覆盖的=基础面板数值
  *         （系统性略弱）。零数据也可直接合成。
+ *       主动拉取（v20261124.5，master：英雄配置会变，每次模拟都拉）：模拟战斗开始时直接调
+ *         FightService.startLevel({})（与挂机推关同一调用，空请求体读当前关），响应权威属性
+ *         直接入库；游戏自身流程跑完这场推关（与自动循环等价，仅提前）。触发：冷库预热 +
+ *         每次模拟必拉（3s 节流防连点）。语义边界：拉取只能补到推关阵容里的英雄；
+ *         本场模拟用的是上次拉取的数据，下一场即最新。
  *     局限：PKRoom HUD 记分仍走服务端 mode14 结果，可能与画面不一致（纯展示）；
  *     若官方把"Requested Playback"写死为 Replay（不读 mode），画面会空白——届时 patch
  *     bundle 内 INSPECT_PLAYBACK 决策函数。enabled=false 一律原样放行，绝不弄挂游戏。
@@ -57,7 +62,7 @@
   "use strict"
 
   var STORAGE_KEY = "xyzwGameTweaks"
-  var VERSION = "20261124.5"
+  var VERSION = "20261124.6"
   var MODULE_POLL_INTERVAL = 500
   var MODULE_POLL_MAX = 120 // 500ms * 120 = 60s
 
@@ -637,10 +642,9 @@
       opts.battleData = synth.battleData
       status.nightmareSwaps++
       status.lastNightmareSwapAt = new Date().toISOString()
-      // 属性有缺口时主动拉一次（3s 节流）：新拉到的数据服务后续模拟
-      if (synth.enrichStat.enriched < synth.enrichStat.total) {
-        pullAuthoritativeAttributes("sim缺口" + (synth.enrichStat.total - synth.enrichStat.enriched) + "将")
-      }
+      // master 2026-11-25：英雄配置会变（装备/洗练等），每次模拟都主动拉一次，
+      // 确保下一场用最新配置（本场用的是上次拉取的数据；3s 节流防连点）
+      pullAuthoritativeAttributes("sim")
       log(
         "十殿模拟战斗(boss " +
           targetBoss +
