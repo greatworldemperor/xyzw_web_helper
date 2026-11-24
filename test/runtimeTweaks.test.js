@@ -275,8 +275,7 @@ function makeRealBattle(bossNo) {
   };
 }
 
-function makeSimBattle(bossNo) {
-  // 对应抓包 PKRoom_FightNotify：mode=14，同款十殿占位怪（模拟哪关，rightTeam level 就编码哪关）
+function makeSimBattle(bossNo) {  // 对应抓包 PKRoom_FightNotify：mode=14，同款十殿占位怪（模拟哪关，rightTeam level 就编码哪关）
   const bossNo2 = bossNo === 2;
   return {
     id: bossNo2 ? 1795530878088 : 1795530851776,
@@ -291,6 +290,30 @@ function makeSimBattle(bossNo) {
       },
     },
     result: { id: bossNo2 ? 1795530878088 : 1795530851776, seed: bossNo2 ? 883 : 8600 },
+  };
+}
+
+function makePushBattle() {
+  // 对应抓包 Fight_StartLevelResp：无 mode 字段，leftTeam 带全套权威属性（挂机推关，每 20~40s 自动一场）
+  return {
+    id: 1795530826315004,
+    randomSeed: 1931,
+    version: 240524,
+    leftTeam: {
+      roleId: 139080738,
+      team: {
+        0: {
+          id: 116,
+          type: 0,
+          level: 710,
+          attribute: { 5: 0.1, 53: 0.35 },
+          speed: 405,
+          enchantMap: {},
+        },
+        1: { id: 501, type: 0, level: 800, attribute: { 51: 0.8 }, speed: 620, enchantMap: {} },
+      },
+    },
+    rightTeam: { team: { 0: { id: 90001, type: 1, level: 6178, attack: 1, hp: 1 } } },
   };
 }
 
@@ -522,6 +545,42 @@ test("nightmareRealSim: 零真实战斗也能合成（属性不回填）；enabl
   assert.equal(b.api.status.nightmareCachedBosses.length, 0);
   assert.equal(stubB.calls.battleCreations[1].opts.battleData, simB); // 引用原样
   assert.equal(b.api.status.nightmareSwaps, 0);
+});
+
+test("nightmareRealSim: 无 mode 帧带权威属性 → 被动收割属性库（推关零成本拉取），空属性帧不收", () => {
+  const stub = makeRequireStub();
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  api.applyNow();
+  runIntervals();
+  const inst = new stub.ClientBattleLauncher();
+
+  // 推关帧（无 mode，attribute 非空 + speed>0）→ 收割 2 名英雄
+  inst.createBattle({ battleData: makePushBattle() }); // 推关走无头路径，常无 timeScale
+  assert.equal(api.status.nightmareAttrHeroes, 2);
+  assert.equal(api.status.nightmareCachedBosses.length, 0); // 不进 mode37 缓存
+  assert.equal(api.status.nightmareSwaps, 0);
+
+  // 同一批英雄再来一场（推关每 20~40s 重复）→ 索引不膨胀
+  inst.createBattle({ battleData: makePushBattle() });
+  assert.equal(api.status.nightmareAttrHeroes, 2);
+
+  // 空 attribute 的无 mode 帧（若存在）→ 不收
+  inst.createBattle({
+    battleData: {
+      id: 1,
+      leftTeam: { team: { 0: { id: 999, type: 0, attribute: {}, speed: 0 } } },
+    },
+  });
+  assert.equal(api.status.nightmareAttrHeroes, 2);
+
+  // 推关收割的英雄直接用于合成回填（模拟队伍含 hero 501 → 从推关属性库回填）
+  const sim = makeSimBattle(1);
+  sim.leftTeam.team[0] = { id: 501, type: 0 };
+  inst.createBattle({ timeScale: 1, battleData: sim });
+  const swapped = stub.calls.battleCreations[3].opts.battleData;
+  assert.equal(swapped.mode, 37);
+  assert.equal(swapped.leftTeam.team[0].speed, 620); // 推关来源的权威属性生效
+  assert.equal(swapped.leftTeam.team[0].attribute["51"], 0.8);
 });
 
 test("nightmareRealSim: 同 id 重复经过不重复克隆；属性库最新优先；nightmareStatus 摘要可用", () => {

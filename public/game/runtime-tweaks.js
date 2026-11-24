@@ -33,10 +33,14 @@
  *         result 清 null（引擎跑完自己生成，不重播服务端旧结果）
  *         leftTeam/rightTeam 原样保留 = 模拟 UI 选的队伍 + 目标关正确 boss（boss 数值本就不在
  *         battleData 里，占位怪由客户端本地怪物表按 id+level 解析——真实战斗同机制）
- *       属性增强：真实挑战(mode=37)经过时按 heroId 建属性索引（attribute/speed/enchantMap/
- *         redQuenchCnt/enchantGroupCnt，全关共享，最新优先）；合成时按 heroId 回填。
- *         打过真实挑战的英雄=完整权威属性；没打过的=基础面板数值（无加成属性、speed=0，
- *         系统性略弱，阵容相对比较仍可用）。零真实战斗也能直接合成，真打只提升保真度。
+ *       属性增强：权威属性不止十殿真实挑战一路 —— 挂机推关 Fight_StartLevelResp 的 leftTeam
+ *         带全套同源同值 attribute/speed/enchantMap（2026-11-25 抓包实证：与 NMExt 响应逐字节
+ *         一致，含 107 的 51:1 / 226/229/230 新系统键），且每 20~40s 自动来一场、零成本。
+ *         实现：无 mode 帧带权威属性（attribute 非空 + speed>0）→ 被动收割进逐英雄索引
+ *         （heroId → attribute/speed/enchantMap/redQuenchCnt/enchantGroupCnt，跨玩法共享，
+ *         最新优先，仅新英雄入库时打日志）；mode=37 真实挑战同样入索引。
+ *         合成时按 heroId 回填。打过/上过推关的英雄=完整权威属性；没覆盖的=基础面板数值
+ *         （系统性略弱）。零数据也可直接合成。
  *     局限：PKRoom HUD 记分仍走服务端 mode14 结果，可能与画面不一致（纯展示）；
  *     若官方把"Requested Playback"写死为 Replay（不读 mode），画面会空白——届时 patch
  *     bundle 内 INSPECT_PLAYBACK 决策函数。enabled=false 一律原样放行，绝不弄挂游戏。
@@ -53,7 +57,7 @@
   "use strict"
 
   var STORAGE_KEY = "xyzwGameTweaks"
-  var VERSION = "20261124.3"
+  var VERSION = "20261124.4"
   var MODULE_POLL_INTERVAL = 500
   var MODULE_POLL_MAX = 120 // 500ms * 120 = 60s
 
@@ -402,25 +406,49 @@
     return null
   }
 
-  // 把真实战斗 leftTeam 的逐英雄属性入索引（attribute/enchantMap/speed/quench 全关共享，最新优先）
-  function indexRealBattleHeroes(bossId, battleData) {
+  // 把真实战斗 leftTeam 的逐英雄属性入索引（attribute/enchantMap/speed/quench 跨玩法共享，最新优先）
+  function indexRealBattleHeroes(source, battleData) {
     var entries = teamEntriesOf(battleData && battleData.leftTeam && battleData.leftTeam.team)
     var now = new Date().toISOString()
+    var added = 0
     for (var i = 0; i < entries.length; i++) {
       var e = entries[i]
       if (!e || typeof e !== "object") continue
       var hid = Number(e.id)
       if (!isFinite(hid) || hid <= 0) continue
+      added += nightmareHeroAttrIndex[hid] ? 0 : 1
       nightmareHeroAttrIndex[hid] = {
         attribute: e.attribute,
         enchantMap: e.enchantMap,
         speed: e.speed,
         redQuenchCnt: e.redQuenchCnt,
         enchantGroupCnt: e.enchantGroupCnt,
-        bossId: bossId,
+        source: source,
         capturedAt: now,
       }
     }
+    return added
+  }
+
+  // 无 mode 的战斗帧是否带权威属性（挂机推关 Fight_StartLevelResp 特征：
+  // leftTeam 条目 attribute 非空 + speed>0；mode14/PKRoom 链路恒为空，不会误收）
+  function hasAuthoritativeLeftTeam(bd) {
+    var entries = teamEntriesOf(bd && bd.leftTeam && bd.leftTeam.team)
+    if (!entries.length) return false
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i]
+      if (!e || typeof e !== "object") continue
+      var attr = e.attribute
+      var attrSize = 0
+      try {
+        if (typeof Map === "function" && attr instanceof Map) attrSize = attr.size
+        else if (attr && typeof attr === "object") attrSize = Object.keys(attr).length
+      } catch (err) {
+        attrSize = 0
+      }
+      if (attrSize > 0 && Number(e.speed) > 0) return true
+    }
+    return false
   }
 
   // 合成 mode37 战斗帧：以官方模拟战斗的 battleData 为基底（队伍/目标关 boss 都是用户要的），
@@ -495,13 +523,32 @@
       })
   }
 
-  // createBattle 拦截桩入口：mode=37 → 缓存真实数据 + 建属性索引；mode=14 十殿房 → 合成 mode37。
+  // createBattle 拦截桩入口：
+  //   无 mode 帧带权威属性（挂机推关等）→ 纯属性库收割；
+  //   mode=37 → 缓存真实数据 + 建属性索引；mode=14 十殿房 → 合成 mode37。
   // 放在 timeScale 处理之前：合成后的 mode37 一样吃加速逻辑。
   function handleNightmareBattle(opts) {
     if (!cfg.nightmareRealSim.enabled) return
     var bd = opts && opts.battleData
     if (!bd || typeof bd !== "object") return
     var mode = Number(bd.mode)
+    if (!isFinite(mode)) {
+      // 挂机推关等无 mode 真实战斗：响应 leftTeam 带全套权威属性（与十殿真实战斗同源同值，
+      // 抓包实证 2026-11-24），被动收割进属性库，零成本零打扰。只在有新英雄入库时打日志。
+      if (!hasAuthoritativeLeftTeam(bd)) return
+      var addedPush = indexRealBattleHeroes("push", bd)
+      if (addedPush > 0) {
+        status.nightmareAttrHeroes = Object.keys(nightmareHeroAttrIndex).length
+        log(
+          "十殿属性库：从无 mode 真实战斗(推关等)收割 " +
+            addedPush +
+            " 名新英雄权威属性（库 " +
+            status.nightmareAttrHeroes +
+            " 将）",
+        )
+      }
+      return
+    }
     if (mode === 37) {
       // 同一场战斗可能经 client/server 两个 launcher 各创建一次：按 id 去重
       var bid = bd.id != null ? String(bd.id) : ""
@@ -516,7 +563,7 @@
         seed: bd.randomSeed,
         cachedAt: new Date().toISOString(),
       }
-      indexRealBattleHeroes(bossId, nightmareCacheByBoss[cacheKey].battleData)
+      indexRealBattleHeroes(bossId != null ? "boss" + bossId : "unknown", bd)
       status.nightmareCachedBosses = cachedBossList()
       status.nightmareAttrHeroes = Object.keys(nightmareHeroAttrIndex).length
       log(
@@ -549,7 +596,7 @@
           synth.enrichStat.total +
           " 将" +
           (synth.enrichStat.enriched < synth.enrichStat.total
-            ? "；未覆盖英雄无权威属性，可真打一次补全"
+            ? "；未覆盖英雄无权威属性，可真打一次或换其上推关阵容补全"
             : "") +
           "）",
       )
