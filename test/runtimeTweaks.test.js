@@ -668,6 +668,46 @@ test("nightmareRealSim: 每次模拟都主动拉取（配置会变）", async ()
   assert.equal(swapped2.leftTeam.team[0].attribute["51"], 0.8); // 推关来源的权威 attribute
 });
 
+test("nightmareRealSim: 房名过滤修复——源码扫描定位 pkroom_create 发送点并改写房名", () => {
+  const stub = makeRequireStub();
+  const created = [];
+  const svcPKRoomService = {
+    // fixture 方法源码必须含 "pkroom_create" 字符串（扫描依据）
+    createRoom: function createRoom(body) {
+      // 真实发送 pkroom_create
+      created.push(body);
+      return "sent:" + body.roomName;
+    },
+  };
+  const baseRequire = stub.requireFn;
+  stub.requireFn = (name) => {
+    if (name === "data-index") {
+      return { PKRoomService: svcPKRoomService };
+    }
+    return baseRequire(name);
+  };
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  api.applyNow();
+  runIntervals();
+  assert.equal(api.status.roomNameFixActive, true);
+  assert.equal(api.status.roomNameFixPatched, 1);
+  assert.equal(api.nightmareStatus().roomNameFix.active, true);
+
+  // 客户端默认敏感房名 → 被改写为安全名（此时 createRoom 已是 vm 域包装后的版本）
+  const r1 = svcPKRoomService.createRoom({ roomName: "世界国皇帝的队伍", rule: 1 });
+  assert.equal(created[0].roomName, "我的队伍");
+  assert.equal(r1, "sent:我的队伍");
+  // 已是安全名 → 不动
+  svcPKRoomService.createRoom({ roomName: "我的队伍" });
+  assert.equal(created[1].roomName, "我的队伍");
+  // 无 roomName 参数 → 不注入不报错
+  svcPKRoomService.createRoom({ other: 1 });
+  assert.equal(created[2].other, 1);
+  assert.equal(created[2].roomName, undefined);
+  // 本体不被污染：源码扫描只包装了匹配的方法，created 数组仍归测试域
+  assert.equal(created.length, 3);
+});
+
 test("nightmareRealSim: 同 id 重复经过不重复克隆；属性库最新优先；nightmareStatus 摘要可用", () => {
   const stub = makeRequireStub();
   const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });

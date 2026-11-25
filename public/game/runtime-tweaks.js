@@ -62,7 +62,7 @@
   "use strict"
 
   var STORAGE_KEY = "xyzwGameTweaks"
-  var VERSION = "20261124.6"
+  var VERSION = "20261124.7"
   var MODULE_POLL_INTERVAL = 500
   var MODULE_POLL_MAX = 120 // 500ms * 120 = 60s
 
@@ -101,6 +101,10 @@
         rerollSeed: true,
         // true = 按 heroId 从真实战斗缓存回填 attribute/speed/enchantMap（打过的英雄=权威属性）
         enrichAttributes: true,
+        // pkroom_create 房名改写：官方默认房名 = <角色名>的队伍，角色名撞敏感词
+        // （如"皇帝"）→ 200110 内容包含非法字符 → 建房必失败（2026-11-25 bin 实测）。
+        // 改写为安全名让所有角色都能用模拟；空串 = 不改写
+        safeRoomName: "我的队伍",
       },
     }
   }
@@ -130,6 +134,7 @@
       if (typeof nrs.rerollSeed === "boolean") base.nightmareRealSim.rerollSeed = nrs.rerollSeed
       if (typeof nrs.enrichAttributes === "boolean")
         base.nightmareRealSim.enrichAttributes = nrs.enrichAttributes
+      if (typeof nrs.safeRoomName === "string") base.nightmareRealSim.safeRoomName = nrs.safeRoomName
     }
     return base
   }
@@ -174,6 +179,8 @@
     nightmareLastPullAt: 0,
     nightmareSwaps: 0,
     lastNightmareSwapAt: null,
+    roomNameFixActive: false,
+    roomNameFixPatched: 0,
   }
 
   // ---------- 安全访问游戏模块加载器 ----------
@@ -273,6 +280,7 @@
         }),
       )
       installBattleSpeedHook()
+      installNightmareRoomNameFix()
       return true
     } catch (e) {
       status.moduleApplyError = e && e.message
@@ -299,7 +307,103 @@
     }
   }
 
-  // ---------- 3) PVE 战斗加速：hook battle launcher 类原型 ----------
+  // ---------- 3.6) pkroom_create 房名改写（敏感词 200110 修复，2026-11-25 bin 实测） ----------
+  // 定位：扫 data-index 各服务的函数源码，含 "pkroom_create" 字符串的即发送点（字符串常量
+  // 不受混淆影响）；包装后把 args[0].roomName 改写为安全名。
+  // 背景：官方默认房名 = <角色名>的队伍，角色名撞敏感词（如"皇帝"）→ 200110 → 内置模拟建房必失败。
+  function installNightmareRoomNameFix() {
+    if (status.roomNameFixActive) return true
+    if (!cfg.nightmareRealSim.enabled) return false
+    var safe = cfg.nightmareRealSim.safeRoomName
+    if (!safe) return false
+    var DI = requireModule("data-index")
+    if (!DI || typeof DI !== "object") return false
+    var patched = 0
+    var found = []
+    var holders = []
+    Object.keys(DI).forEach(function (k) {
+      var svc = DI[k]
+      if (svc && (typeof svc === "object" || typeof svc === "function")) holders.push(svc)
+      if (svc && svc.prototype) holders.push(svc.prototype)
+    })
+    holders.forEach(function (holder) {
+      var keys
+      try {
+        keys = Object.getOwnPropertyNames(holder)
+      } catch (e) {
+        return
+      }
+      for (var i = 0; i < keys.length; i++) {
+        var m = keys[i]
+        if (m === "constructor") continue
+        var desc
+        try {
+          desc = Object.getOwnPropertyDescriptor(holder, m)
+        } catch (e2) {
+          continue
+        }
+        if (!desc || typeof desc.value !== "function") continue
+        var fn = desc.value
+        if (fn.__xyzwRoomNameFix) {
+          patched++
+          continue
+        }
+        var src = ""
+        try {
+          src = Function.prototype.toString.call(fn)
+        } catch (e3) {
+          continue
+        }
+        if (src.indexOf("pkroom_create") < 0) continue
+        var orig = fn
+        var wrapped = function () {
+          try {
+            if (
+              arguments.length > 0 &&
+              arguments[0] &&
+              typeof arguments[0] === "object" &&
+              typeof arguments[0].roomName === "string" &&
+              arguments[0].roomName !== safe
+            ) {
+              log(
+                "pkroom_create 房名改写: " +
+                  JSON.stringify(arguments[0].roomName) +
+                  " → " +
+                  JSON.stringify(safe),
+              )
+              arguments[0].roomName = safe
+            }
+          } catch (e) {
+            /* 改写失败不拦截发送 */
+          }
+          return orig.apply(this, arguments)
+        }
+        wrapped.__xyzwRoomNameFix = true
+        try {
+          holder[m] = wrapped
+        } catch (e4) {
+          continue
+        }
+        found.push(m)
+        patched++
+      }
+    })
+    if (patched > 0) {
+      status.roomNameFixActive = true
+      status.roomNameFixPatched = patched
+      log(
+        "房名过滤修复已装: " +
+          found.join(", ") +
+          "（安全房名=" +
+          JSON.stringify(safe) +
+          "；角色名含敏感词的角色从此可用内置模拟）",
+      )
+      return true
+    }
+    return false
+  }
+
+  // ---------- 4) PVE 战斗加速：hook battle launcher 类原型 ----------
 
   // v3 根因修复：v2 轮询访问 mf.BattleManager.instance —— GlobalEntityManager 的
   // _getInstance 首次访问会 addComponent 并同步跑 onLoad → init()，提前触发游戏的
@@ -783,6 +887,11 @@
         enrichAttributes: cfg.nightmareRealSim.enrichAttributes,
         cachedBosses: status.nightmareCachedBosses || [],
         attrHeroes: Object.keys(nightmareHeroAttrIndex).length,
+        roomNameFix: {
+          active: status.roomNameFixActive,
+          patched: status.roomNameFixPatched,
+          safeName: cfg.nightmareRealSim.safeRoomName,
+        },
         swaps: status.nightmareSwaps,
         lastSwapAt: status.lastNightmareSwapAt,
       }
@@ -795,6 +904,7 @@
       deepClonePreserveProto: deepClonePreserveProto,
       isNightmareSimBattle: isNightmareSimBattle,
       extractNightmareBossId: extractNightmareBossId,
+      installNightmareRoomNameFix: installNightmareRoomNameFix,
       setPullThrottleMs: function (ms) {
         PULL_THROTTLE_MS = Number(ms) || 0
       },
@@ -842,6 +952,22 @@
         clearInterval(bfTimer)
         if (!status.battleSpeedActive)
           warn("战斗加速 hook 安装超时（60s）——launcher 模块未就绪")
+      }
+    }, MODULE_POLL_INTERVAL)
+  }
+
+  // 房名过滤修复轮询（data-index 就绪即装；成功或超时即停）
+  if (cfg.nightmareRealSim.enabled && cfg.nightmareRealSim.safeRoomName) {
+    var rnPolls = 0
+    var rnTimer = setInterval(function () {
+      rnPolls++
+      var ok = installNightmareRoomNameFix()
+      if (ok || rnPolls >= MODULE_POLL_MAX) {
+        clearInterval(rnTimer)
+        if (!status.roomNameFixActive)
+          warn(
+            "房名过滤修复安装超时（60s）——data-index 里未找到 pkroom_create 发送点；模拟战斗建房若报 200110 请反馈日志",
+          )
       }
     }, MODULE_POLL_INTERVAL)
   }
