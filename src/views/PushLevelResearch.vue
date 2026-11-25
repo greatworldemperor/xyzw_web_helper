@@ -417,7 +417,9 @@ const bridge = new PushLevelResearchBridge((event, payload) => {
   }
 });
 
-const gameSrc = `${import.meta.env.BASE_URL}game/index.html?research=push-level`;
+// game 入口带会话级时间戳：绕过 /game/index.html 的浏览器启发式缓存
+// （2026-11-25 教训：旧入口缓存导致 runtime-tweaks 版本参数永远停在旧版）
+const gameSrc = `${import.meta.env.BASE_URL}game/index.html?research=push-level&_cb=${Math.floor(Date.now() / 60000)}`;
 
 const tokenOptions = computed(() => {
   return (tokenStore.gameTokens || []).map((token) => ({
