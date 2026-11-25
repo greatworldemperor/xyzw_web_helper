@@ -50,7 +50,7 @@
   "use strict"
 
   var STORAGE_KEY = "xyzwGameTweaks"
-  var VERSION = "20261124.9"
+  var VERSION = "20261124.10"
   var MODULE_POLL_INTERVAL = 500
   var MODULE_POLL_MAX = 120 // 500ms * 120 = 60s
 
@@ -182,6 +182,7 @@
     roomNameFixActive: false,
     roomNameFixPatched: 0,
     stackProbeActive: false,
+    pdForceActive: false,
   }
 
   // ---------- 安全访问游戏模块加载器 ----------
@@ -283,6 +284,7 @@
       installBattleSpeedHook()
       installNightmareRoomNameFix()
       installPlaybackStackProbe()
+      installPlaybackDiagnosticsForce()
       return true
     } catch (e) {
       status.moduleApplyError = e && e.message
@@ -442,6 +444,40 @@
       return true
     } catch (e) {
       warn("栈探针安装失败（忽略）:", e && e.message)
+      return false
+    }
+  }
+
+  // ---------- 3.8) PlaybackDiagnostics 开关强制开启 ----------
+  // INSPECT_PLAYBACK 日志由该开关门控（PlatformManager.checkSwitch，按服下发——9721 服实测为关）。
+  // 栈探针需要这些日志定位回放引导函数，故强制开。只影响日志量，不影响战斗逻辑。
+  function installPlaybackDiagnosticsForce() {
+    if (status.pdForceActive) return true
+    try {
+      var PM = requireModule("PlatformManager")
+      var inst = PM && PM.instance
+      if (!inst || typeof inst.checkSwitch !== "function") return false
+      var orig = inst.checkSwitch
+      if (orig.__xyzwPdForce) {
+        status.pdForceActive = true
+        return true
+      }
+      var wrapped = function () {
+        try {
+          if (arguments[0] === "PlaybackDiagnostics") return true
+        } catch (e) {}
+        return orig.apply(this, arguments)
+      }
+      wrapped.__xyzwPdForce = true
+      try {
+        inst.checkSwitch = wrapped
+      } catch (e) {
+        return false
+      }
+      status.pdForceActive = true
+      log("PlaybackDiagnostics 诊断开关已强制开启（栈探针依赖，只增日志不影响战斗）")
+      return true
+    } catch (e) {
       return false
     }
   }
