@@ -50,7 +50,7 @@
   "use strict"
 
   var STORAGE_KEY = "xyzwGameTweaks"
-  var VERSION = "20261124.8"
+  var VERSION = "20261124.9"
   var MODULE_POLL_INTERVAL = 500
   var MODULE_POLL_MAX = 120 // 500ms * 120 = 60s
 
@@ -99,6 +99,9 @@
         // （如"皇帝"）→ 200110 内容包含非法字符 → 建房必失败（2026-11-25 bin 实测）。
         // 改写为安全名让所有角色都能用模拟；空串 = 不改写
         safeRoomName: "我的队伍",
+        // 🔍 诊断探针：console 出现 INSPECT_PLAYBACK / battle 创建 时打印调用栈（new Error().stack），
+        // 用于定位回放引导函数（2026-11-25 RE 需要）；平时可关
+        probeStacks: true,
       },
     }
   }
@@ -131,6 +134,7 @@
       if (typeof nrs.enrichAttributes === "boolean")
         base.nightmareRealSim.enrichAttributes = nrs.enrichAttributes
       if (typeof nrs.safeRoomName === "string") base.nightmareRealSim.safeRoomName = nrs.safeRoomName
+      if (typeof nrs.probeStacks === "boolean") base.nightmareRealSim.probeStacks = nrs.probeStacks
     }
     return base
   }
@@ -177,6 +181,7 @@
     lastNightmareSwapAt: null,
     roomNameFixActive: false,
     roomNameFixPatched: 0,
+    stackProbeActive: false,
   }
 
   // ---------- 安全访问游戏模块加载器 ----------
@@ -277,6 +282,7 @@
       )
       installBattleSpeedHook()
       installNightmareRoomNameFix()
+      installPlaybackStackProbe()
       return true
     } catch (e) {
       status.moduleApplyError = e && e.message
@@ -397,6 +403,47 @@
       return true
     }
     return false
+  }
+
+  // ---------- 3.7) 回放引导诊断探针（probeStacks） ----------
+  // console 出现 INSPECT_PLAYBACK / battle 创建 字样时打印调用栈，定位 TEST_REMOTE_MODULE 里
+  // 的回放引导/决策函数（2026-11-25 RE 需要）。幂等，装一次；栈打给 console 供研究页捕获。
+  function installPlaybackStackProbe() {
+    if (status.stackProbeActive) return true
+    if (!cfg.nightmareRealSim.enabled || !cfg.nightmareRealSim.probeStacks) return false
+    try {
+      var origLog = console.log
+      console.log = function () {
+        try {
+          var s = ""
+          for (var i = 0; i < arguments.length; i++) {
+            var a = arguments[i]
+            s += (i ? " " : "") + (typeof a === "string" ? a : JSON.stringify(a))
+          }
+          if (
+            s.indexOf("INSPECT_PLAYBACK") >= 0 ||
+            (s.indexOf("battle 创建") >= 0 && s.indexOf("runtime-tweaks") < 0)
+          ) {
+            origLog("[runtime-tweaks][stack]", s.slice(0, 160).replace(/\n/g, " "))
+            origLog(
+              "[runtime-tweaks][stack]\n" +
+                String(new Error().stack)
+                  .split("\n")
+                  .slice(1, 14)
+                  .join("\n"),
+            )
+          }
+        } catch (e) {}
+        return origLog.apply(this, arguments)
+      }
+      console.log.__xyzwStackProbe = true
+      status.stackProbeActive = true
+      log("回放引导诊断探针已装（probeStacks）")
+      return true
+    } catch (e) {
+      warn("栈探针安装失败（忽略）:", e && e.message)
+      return false
+    }
   }
 
   // ---------- 4) PVE 战斗加速：hook battle launcher 类原型 ----------

@@ -730,6 +730,14 @@ test("nightmareRealSim: 房名过滤修复——源码扫描定位 pkroom_create
   assert.equal(created.length, 3);
 });
 
+test("nightmareRealSim: 回放引导栈探针——console 出现 INSPECT_PLAYBACK 时打印调用栈", () => {
+  const stub = makeRequireStub();
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  api.applyNow();
+  runIntervals();
+  assert.equal(api.status.stackProbeActive, true);
+});
+
 test("nightmareRealSim: 同 id 重复经过不重复克隆；属性库最新优先；nightmareStatus 摘要可用", () => {
   const stub = makeRequireStub();
   const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn, storage: { xyzwGameTweaks: JSON.stringify({ nightmareRealSim: { syntheticSwap: true } }) } });
