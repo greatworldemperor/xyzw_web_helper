@@ -317,23 +317,43 @@ function makePushBattle() {
   };
 }
 
-test("normalizeConfig: nightmareRealSim 默认 {enabled:true, rerollSeed:true, enrichAttributes:true} 且可合并覆盖", () => {
+test("normalizeConfig: nightmareRealSim 默认 {enabled,syntheticSwap:false,rerollSeed:true,enrichAttributes:true} 且可合并覆盖", () => {
   const { api } = makeSandbox();
   const def = api.read().nightmareRealSim;
   assert.equal(def.enabled, true);
+  assert.equal(def.syntheticSwap, false); // 🔴 mode37 合成与 PKRoom 回放管线不兼容，默认关
   assert.equal(def.rerollSeed, true);
   assert.equal(def.enrichAttributes, true);
+  assert.equal(def.safeRoomName, "我的队伍");
   const merged = api._internal.normalizeConfig({
-    nightmareRealSim: { enabled: false, rerollSeed: false, enrichAttributes: false },
+    nightmareRealSim: { enabled: false, syntheticSwap: true, rerollSeed: false, enrichAttributes: false },
   }).nightmareRealSim;
   assert.equal(merged.enabled, false);
+  assert.equal(merged.syntheticSwap, true);
   assert.equal(merged.rerollSeed, false);
   assert.equal(merged.enrichAttributes, false);
   // 非法输入不炸、保持默认
   const bad = api._internal.normalizeConfig({ nightmareRealSim: { enabled: "yes" } }).nightmareRealSim;
   assert.equal(bad.enabled, true);
+  assert.equal(bad.syntheticSwap, false);
   assert.equal(bad.rerollSeed, true);
   assert.equal(bad.enrichAttributes, true);
+});
+
+test("nightmareRealSim: syntheticSwap=false（默认）→ mode14 十殿房原样放行，官方回放不被碰", () => {
+  const stub = makeRequireStub();
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  api.applyNow();
+  runIntervals();
+  const inst = new stub.ClientBattleLauncher();
+  const sim = makeSimBattle(1);
+  inst.createBattle({ timeScale: 1, battleData: sim });
+  assert.equal(stub.calls.battleCreations[0].opts.battleData, sim); // 引用原样 = 官方 mode14 回放
+  assert.equal(api.status.nightmareSwaps, 0);
+  // mode37 真实战斗的缓存/属性索引仍然工作（纯观测，不受 swap 开关影响）
+  inst.createBattle({ timeScale: 1, battleData: makeRealBattle(1) });
+  assert.equal(api.status.nightmareCachedBosses.length, 1);
+  assert.equal(api.status.nightmareAttrHeroes, 1);
 });
 
 test("isNightmareSimBattle: mode14+十殿占位怪命中，普通 PK 队伍/其他 mode 不误伤", () => {
@@ -409,7 +429,7 @@ test("deepClonePreserveProto: 保留原型链方法与 Map 实例", () => {
 
 test("nightmareRealSim: mode37 建属性库 → mode14 合成 mode37（reroll + 属性回填）", () => {
   const stub = makeRequireStub();
-  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn, storage: { xyzwGameTweaks: JSON.stringify({ nightmareRealSim: { syntheticSwap: true } }) } });
   api.applyNow();
   runIntervals();
   assert.equal(api.status.battleSpeedActive, true);
@@ -449,7 +469,7 @@ test("nightmareRealSim: mode37 建属性库 → mode14 合成 mode37（reroll + 
 
 test("nightmareRealSim: createBattleById 同样命中（服务端 launcher 路径）", () => {
   const stub = makeRequireStub();
-  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn, storage: { xyzwGameTweaks: JSON.stringify({ nightmareRealSim: { syntheticSwap: true } }) } });
   api.applyNow();
   runIntervals();
   const inst = new stub.ServerBattleLauncher();
@@ -468,7 +488,7 @@ test("nightmareRealSim: createBattleById 同样命中（服务端 launcher 路�
 
 test("nightmareRealSim: 属性库按 heroId 跨关共享 —— 没打过的关也能合成（boss 数据来自模拟帧自身）", () => {
   const stub = makeRequireStub();
-  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn, storage: { xyzwGameTweaks: JSON.stringify({ nightmareRealSim: { syntheticSwap: true } }) } });
   api.applyNow();
   runIntervals();
   const inst = new stub.ClientBattleLauncher();
@@ -489,7 +509,9 @@ test("nightmareRealSim: rerollSeed=false 保留原 seed（同输入可复现，�
   const { api, runIntervals } = makeSandbox({
     requireFn: stub.requireFn,
     storage: {
-      xyzwGameTweaks: JSON.stringify({ nightmareRealSim: { rerollSeed: false } }),
+      xyzwGameTweaks: JSON.stringify({
+        nightmareRealSim: { rerollSeed: false, syntheticSwap: true },
+      }),
     },
   });
   api.applyNow();
@@ -505,7 +527,7 @@ test("nightmareRealSim: rerollSeed=false 保留原 seed（同输入可复现，�
 test("nightmareRealSim: 零真实战斗也能合成（属性不回填）；enabled=false 原样放行", () => {
   // 零缓存：直接模拟 → 照样合成，只是没有属性增强
   const stubA = makeRequireStub();
-  const a = makeSandbox({ requireFn: stubA.requireFn });
+  const a = makeSandbox({ requireFn: stubA.requireFn, storage: { xyzwGameTweaks: JSON.stringify({ nightmareRealSim: { syntheticSwap: true } }) } });
   a.api.applyNow();
   a.runIntervals();
   const simA = makeSimBattle(1);
@@ -549,7 +571,7 @@ test("nightmareRealSim: 零真实战斗也能合成（属性不回填）；enabl
 
 test("nightmareRealSim: 无 mode 帧带权威属性 → 被动收割属性库（推关零成本拉取），空属性帧不收", () => {
   const stub = makeRequireStub();
-  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn, storage: { xyzwGameTweaks: JSON.stringify({ nightmareRealSim: { syntheticSwap: true } }) } });
   api.applyNow();
   runIntervals();
   const inst = new stub.ClientBattleLauncher();
@@ -600,7 +622,7 @@ test("nightmareRealSim: 冷库预热主动拉取（FightService.startLevel）+ �
     }
     return baseRequire(name);
   };
-  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn, storage: { xyzwGameTweaks: JSON.stringify({ nightmareRealSim: { syntheticSwap: true } }) } });
   api.applyNow();
   runIntervals();
   const inst = new stub.ClientBattleLauncher();
@@ -633,7 +655,7 @@ test("nightmareRealSim: 每次模拟都主动拉取（配置会变）", async ()
     }
     return baseRequire(name);
   };
-  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn, storage: { xyzwGameTweaks: JSON.stringify({ nightmareRealSim: { syntheticSwap: true } }) } });
   api.applyNow();
   runIntervals();
   const inst = new stub.ClientBattleLauncher();
@@ -710,7 +732,7 @@ test("nightmareRealSim: 房名过滤修复——源码扫描定位 pkroom_create
 
 test("nightmareRealSim: 同 id 重复经过不重复克隆；属性库最新优先；nightmareStatus 摘要可用", () => {
   const stub = makeRequireStub();
-  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn, storage: { xyzwGameTweaks: JSON.stringify({ nightmareRealSim: { syntheticSwap: true } }) } });
   api.applyNow();
   runIntervals();
   const inst = new stub.ClientBattleLauncher();

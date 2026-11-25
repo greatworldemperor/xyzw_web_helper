@@ -19,36 +19,24 @@
  *     组件创建与 init（_getInstance 首次访问同步跑 onLoad），打乱游戏时序导致切号后
  *     _battleFactory=null 崩溃（PAUSE_BATTLE of null）。v3 只 hook 类原型，绝不触碰
  *     instance；console 打印每次创建的 battleData.mode，供 excludeModes 精确排除。
- *  4. nightmareRealSim — 十殿(星级挑战)内置模拟战斗合成为真实规则战斗（2026-11-24/25，抓包实证）。
- *     官方模拟战斗走 PKRoom(nM=1)：服务端按通用 PK 规则算 mode=14 + memos 帧日志回放，
- *     与真实挑战(nmext_startboss, mode=37, 客户端 Passthrough 本地演算)结构性不一致（帧长 361 vs 139），
- *     且模拟 UI 有资源异常（icons 缺 heads/heroes/zhouyu11、attackScore=null）。
- *     实测 mode14/PKRoom 全链路（calcteam/FightNotify）从不携带 attribute/speed/enchantMap；
- *     唯一权威来源是真实挑战响应的 leftTeam。
- *     合成方案（v3，2026-11-25 按 master 需求改为调阵容+reroll 为主）：
- *       拦截 mode=14 十殿房 → 就地改造成 mode=37：
- *         mode 14→37（客户端引擎的星级挑战规则完整存在，真实战斗即本地 Passthrough 跑）
- *         id 换新（防 ServerBattleLauncher idBattles 缓存命中）
- *         randomSeed 每次重掷（rerollSeed=true 默认；false 则保留原 seed 便于对照）
- *         result 清 null（引擎跑完自己生成，不重播服务端旧结果）
- *         leftTeam/rightTeam 原样保留 = 模拟 UI 选的队伍 + 目标关正确 boss（boss 数值本就不在
- *         battleData 里，占位怪由客户端本地怪物表按 id+level 解析——真实战斗同机制）
- *       属性增强：权威属性不止十殿真实挑战一路 —— 挂机推关 Fight_StartLevelResp 的 leftTeam
- *         带全套同源同值 attribute/speed/enchantMap（2026-11-25 抓包实证：与 NMExt 响应逐字节
- *         一致，含 107 的 51:1 / 226/229/230 新系统键），且每 20~40s 自动来一场、零成本。
- *         实现：无 mode 帧带权威属性（attribute 非空 + speed>0）→ 被动收割进逐英雄索引
- *         （heroId → attribute/speed/enchantMap/redQuenchCnt/enchantGroupCnt，跨玩法共享，
- *         最新优先，仅新英雄入库时打日志）；mode=37 真实挑战同样入索引。
- *         合成时按 heroId 回填。打过/上过推关的英雄=完整权威属性；没覆盖的=基础面板数值
- *         （系统性略弱）。零数据也可直接合成。
- *       主动拉取（v20261124.5，master：英雄配置会变，每次模拟都拉）：模拟战斗开始时直接调
- *         FightService.startLevel({})（与挂机推关同一调用，空请求体读当前关），响应权威属性
- *         直接入库；游戏自身流程跑完这场推关（与自动循环等价，仅提前）。触发：冷库预热 +
- *         每次模拟必拉（3s 节流防连点）。语义边界：拉取只能补到推关阵容里的英雄；
- *         本场模拟用的是上次拉取的数据，下一场即最新。
- *     局限：PKRoom HUD 记分仍走服务端 mode14 结果，可能与画面不一致（纯展示）；
- *     若官方把"Requested Playback"写死为 Replay（不读 mode），画面会空白——届时 patch
- *     bundle 内 INSPECT_PLAYBACK 决策函数。enabled=false 一律原样放行，绝不弄挂游戏。
+ *  4. nightmareRealSim — 十殿(星级挑战)内置模拟战斗（2026-11-24/25，抓包+bin 实测）。
+ *     🔴 合成改写结论（2026-11-25 failed 抓包实证）：PKRoom 战斗场景由 memos 回放驱动
+ *     （battleData.result.memos → Playback header → 帧回放）；把 mode14 改写成 mode37 合成帧
+ *     （result 清空无 memos）→ 回放头解析静默失败 → 战场双方都不出场（空战场）。
+ *     ⇒ mode37 合成拆为独立开关 syntheticSwap（默认 false），默认放行官方 mode14 回放。
+ *     真实规则模拟走 scripts/模拟对战.js（无头引擎 mode37，不经 PKRoom 场景）。
+ *     保留并默认开启的部分：
+ *       ① 房名过滤修复（safeRoomName）：官方默认房名 <角色名>的队伍，角色名撞敏感词
+ *          （如"皇帝"）→ pkroom_create 200110 内容包含非法字符 → 建房必失败（bin 实测变体矩阵：
+ *          世界国皇帝的队伍✗ / 世界国的队伍✓ / 23号战士的队伍✓ / 纯ASCII✗）。
+ *          实现：扫 data-index 各服务函数源码定位 pkroom_create 发送点（字符串常量不受混淆
+ *          影响），包装改写 args[0].roomName → safeRoomName（"我的队伍"，bin 实测敏感名角色
+ *          建房+战斗全链路成功）。
+ *       ② mode37 真实战斗缓存 + 逐英雄属性库（无 mode 推关帧被动收割 + mode37 索引）
+ *          —— 仅 syntheticSwap=true 时被合成消费；默认关闭下为纯观测。
+ *     协议层实测定论（bin nmsim 全流程）：模拟战斗服务端链路完全正常
+ *     （mode14 memoMode1 memos/服务端引擎 1f19ff1214/约 100ms 全到），9763 服不撞词角色
+ *     默认房名全流程成功且打赢；9751 服"世界国皇帝"仅毁于房名过滤（customName=false 改名未落地）。
  *
  * 注入方式：游戏本体 bundle（game/index.*.jsc 解密后 eval 执行）自带模块加载器
  * window.__require，本脚本在 cc 引擎加载后立即 hook 引擎音频，然后轮询模块就绪再操作。
@@ -62,7 +50,7 @@
   "use strict"
 
   var STORAGE_KEY = "xyzwGameTweaks"
-  var VERSION = "20261124.7"
+  var VERSION = "20261124.8"
   var MODULE_POLL_INTERVAL = 500
   var MODULE_POLL_MAX = 120 // 500ms * 120 = 60s
 
@@ -95,8 +83,14 @@
         excludeModes: [],
       },
       nightmareRealSim: {
-        // 十殿(星级挑战)内置模拟战斗 → 合成真实规则战斗（见文件头注释 4）
+        // 十殿(星级挑战)内置模拟战斗（见文件头注释 4）
         enabled: true,
+        // 🔴 mode37 合成改写：**已证实与 PKRoom 回放管线不兼容，默认关闭**。
+        // PKRoom 战斗场景由 memos 回放驱动（battleData.result.memos → Playback header → 帧回放）；
+        // 合成改写清了 result/memos → 回放头解析静默失败 → 战场双方都不出场（2026-11-25 failed
+        // 抓包实证：battle 创建 mode=37 后 INSPECT_PLAYBACK 一行未出，空战场）。真实规则模拟
+        // 请用 scripts/模拟对战.js（无头引擎跑 mode37，不经 PKRoom 场景）。
+        syntheticSwap: false,
         // true = 每场重掷 randomSeed（反复测试看分布）；false = 保留原 seed（同输入可复现，便于对照）
         rerollSeed: true,
         // true = 按 heroId 从真实战斗缓存回填 attribute/speed/enchantMap（打过的英雄=权威属性）
@@ -131,6 +125,8 @@
     if (raw.nightmareRealSim && typeof raw.nightmareRealSim === "object") {
       var nrs = raw.nightmareRealSim
       if (typeof nrs.enabled === "boolean") base.nightmareRealSim.enabled = nrs.enabled
+      if (typeof nrs.syntheticSwap === "boolean")
+        base.nightmareRealSim.syntheticSwap = nrs.syntheticSwap
       if (typeof nrs.rerollSeed === "boolean") base.nightmareRealSim.rerollSeed = nrs.rerollSeed
       if (typeof nrs.enrichAttributes === "boolean")
         base.nightmareRealSim.enrichAttributes = nrs.enrichAttributes
@@ -689,7 +685,7 @@
     var bd = opts && opts.battleData
     if (!bd || typeof bd !== "object") return
     // 冷库预热：本会话第一场战斗就主动拉一次，模拟战斗开打前属性库已就绪
-    if (Object.keys(nightmareHeroAttrIndex).length === 0) {
+    if (cfg.nightmareRealSim.syntheticSwap && Object.keys(nightmareHeroAttrIndex).length === 0) {
       pullAuthoritativeAttributes("prewarm")
     }
     var mode = Number(bd.mode)
@@ -741,6 +737,9 @@
       return
     }
     if (mode === 14 && isNightmareSimBattle(bd)) {
+      // 🔴 mode37 合成改写默认关闭：PKRoom 场景由 memos 回放驱动，改写清 result/memos
+      // → 回放头解析静默失败 → 空战场（2026-11-25 failed 抓包实证）。默认放行官方 mode14 回放。
+      if (!cfg.nightmareRealSim.syntheticSwap) return
       var targetBoss = extractNightmareBossId(bd)
       var synth = buildNightmareSyntheticBattle(bd)
       opts.battleData = synth.battleData
@@ -883,6 +882,7 @@
     nightmareStatus: function () {
       return {
         enabled: cfg.nightmareRealSim.enabled,
+        syntheticSwap: cfg.nightmareRealSim.syntheticSwap,
         rerollSeed: cfg.nightmareRealSim.rerollSeed,
         enrichAttributes: cfg.nightmareRealSim.enrichAttributes,
         cachedBosses: status.nightmareCachedBosses || [],
