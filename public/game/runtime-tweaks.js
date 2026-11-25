@@ -50,7 +50,7 @@
   "use strict"
 
   var STORAGE_KEY = "xyzwGameTweaks"
-  var VERSION = "20261124.11"
+  var VERSION = "20261124.12"
   var MODULE_POLL_INTERVAL = 500
   var MODULE_POLL_MAX = 120 // 500ms * 120 = 60s
 
@@ -944,6 +944,65 @@
     }
   }
 
+  // ---------- 3.9) __require 记录器（RE 侦察） ----------
+  // 记录所有成功 require 的真实模块名 → 摸清运行时模块图（PlatformManager/网络模块等
+  // 的真名都是混淆态，静态分析对不上）。唯一名字打一次，控制台可见。
+  var requireLoggerInstalled = false
+  var requireNamesSeen = {}
+  function installRequireLogger() {
+    if (requireLoggerInstalled) return true
+    if (typeof window.__require !== "function") return false
+    try {
+      var origReq = window.__require
+      if (origReq.__xyzwReqLogger) {
+        requireLoggerInstalled = true
+        return true
+      }
+      var wrapped = function (name) {
+        try {
+          if (typeof name === "string") {
+            var st = requireNamesSeen[name]
+            if (!st) {
+              requireNamesSeen[name] = "pending"
+              try {
+                var v = origReq.apply(this, arguments)
+                requireNamesSeen[name] = "ok"
+                log("[require] " + name + " → ok")
+                return v
+              } catch (err) {
+                requireNamesSeen[name] = "nf"
+                log("[require] " + name + " → NOT FOUND")
+                throw err
+              }
+            } else if (st === "nf" || st === "pending") {
+              // 已知失败的名字（registry 后到会变成功）：静默重试，成功瞬间补记
+              var v2 = origReq.apply(this, arguments)
+              if (v2) {
+                requireNamesSeen[name] = "ok-late"
+                log("[require] " + name + " → ok（registry 后到）")
+              }
+              return v2
+            }
+          }
+        } catch (e) {}
+        return origReq.apply(this, arguments)
+      }
+      // 透传 loader 自身的属性
+      for (var k in origReq) {
+        try {
+          wrapped[k] = origReq[k]
+        } catch (e2) {}
+      }
+      wrapped.__xyzwReqLogger = true
+      window.__require = wrapped
+      requireLoggerInstalled = true
+      log("__require 记录器已装（RE 侦察）")
+      return true
+    } catch (e) {
+      return false
+    }
+  }
+
   // ---------- 宿主 API ----------
 
   window.__xyzwGameTweaks = {
@@ -1054,6 +1113,20 @@
       }
     }, MODULE_POLL_INTERVAL)
   }
+
+  // RE 侦察：require 记录器 + 栈探针（不依赖 LocalStorage/游戏模块，独立装载）
+  var rePolls = 0
+  var reTimer = setInterval(function () {
+    rePolls++
+    var a = installRequireLogger()
+    var b = installPlaybackStackProbe()
+    if (a && b) {
+      clearInterval(reTimer)
+    } else if (rePolls >= MODULE_POLL_MAX) {
+      clearInterval(reTimer)
+      warn("RE 侦察装载未完成（require 记录器=" + a + "，栈探针=" + b + "）")
+    }
+  }, MODULE_POLL_INTERVAL)
 
   // PlaybackDiagnostics 强开轮询（PlatformManager 就绪即装；成功或超时即停）
   if (cfg.nightmareRealSim.enabled && cfg.nightmareRealSim.probeStacks) {
