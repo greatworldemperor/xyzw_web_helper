@@ -50,7 +50,7 @@
   "use strict"
 
   var STORAGE_KEY = "xyzwGameTweaks"
-  var VERSION = "20261124.10"
+  var VERSION = "20261124.11"
   var MODULE_POLL_INTERVAL = 500
   var MODULE_POLL_MAX = 120 // 500ms * 120 = 60s
 
@@ -1051,6 +1051,20 @@
           warn(
             "房名过滤修复安装超时（60s）——data-index 里未找到 pkroom_create 发送点；模拟战斗建房若报 200110 请反馈日志",
           )
+      }
+    }, MODULE_POLL_INTERVAL)
+  }
+
+  // PlaybackDiagnostics 强开轮询（PlatformManager 就绪即装；成功或超时即停）
+  if (cfg.nightmareRealSim.enabled && cfg.nightmareRealSim.probeStacks) {
+    var pdPolls = 0
+    var pdTimer = setInterval(function () {
+      pdPolls++
+      var ok = installPlaybackDiagnosticsForce()
+      if (ok || pdPolls >= MODULE_POLL_MAX) {
+        clearInterval(pdTimer)
+        if (!status.pdForceActive)
+          warn("PlaybackDiagnostics 强开超时（60s）——PlatformManager 模块未找到")
       }
     }, MODULE_POLL_INTERVAL)
   }
