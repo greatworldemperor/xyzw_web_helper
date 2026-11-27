@@ -469,7 +469,7 @@ test("nightmareRealSim: mode37 建属性库 → mode14 合成 mode37（reroll + 
   assert.notEqual(swapped.id, sim.id); // id 必须换新（防 idBattles 缓存命中）
   assert.equal(api.status.nightmareSwaps, 1);
   // 模拟 UI 选的队伍保留，且 hero 116 属性被真实数据回填（跨 realm 对象逐字段比）
-  assert.equal(swapped.leftTeam.team[0].attribute["53"], 0.35);
+  assert.equal(swapped.leftTeam.team[0].attribute.get(53), 0.35);
   assert.equal(swapped.leftTeam.team[0].speed, 405);
   assert.equal(swapped.leftTeam.team[0].redQuenchCnt, 2);
   // 目标关 boss 占位怪 = 模拟战斗自带的（不是真实缓存里的另一关）
@@ -618,7 +618,7 @@ test("nightmareRealSim: 无 mode 帧带权威属性 → 被动收割属性库（
   const swapped = stub.calls.battleCreations[3].opts.battleData;
   assert.equal(swapped.mode, 37);
   assert.equal(swapped.leftTeam.team[0].speed, 620); // 推关来源的权威属性生效
-  assert.equal(swapped.leftTeam.team[0].attribute["51"], 0.8);
+  assert.equal(swapped.leftTeam.team[0].attribute.get(51), 0.8);
 });
 
 test("nightmareRealSim: 冷库预热主动拉取（FightService.startLevel）+ 热库不重复拉", async () => {
@@ -703,7 +703,7 @@ test("nightmareRealSim: 每次模拟都主动拉取（配置会变）", async ()
   // 第二场合成发生在第一次拉取落地之后 → 501 的权威属性已回填
   const swapped2 = stub.calls.battleCreations[1].opts.battleData;
   assert.equal(swapped2.leftTeam.team[0].speed, 620); // 推关来源的权威 speed
-  assert.equal(swapped2.leftTeam.team[0].attribute["51"], 0.8); // 推关来源的权威 attribute
+  assert.equal(swapped2.leftTeam.team[0].attribute.get(51), 0.8); // 推关来源的权威 attribute
 });
 
 test("nightmareRealSim: 房名过滤修复——源码扫描定位 pkroom_create 发送点并改写房名", () => {
@@ -744,6 +744,23 @@ test("nightmareRealSim: 房名过滤修复——源码扫描定位 pkroom_create
   assert.equal(created[2].roomName, undefined);
   // 本体不被污染：源码扫描只包装了匹配的方法，created 数组仍归测试域
   assert.equal(created.length, 3);
+});
+
+test("nightmareRealSim: 合成帧 Map 归一化——attribute 普通对象转 Map（引擎 forEach 要求）", () => {
+  const stub = makeRequireStub();
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  api.applyNow();
+  runIntervals();
+  const inst = new stub.ClientBattleLauncher();
+  const sim = makeSimBattle(1);
+  sim.leftTeam.team[0].attribute = { 53: 0.35, 57: 0.4 }; // 普通对象形态（test8 实证）
+  inst.createBattle({ timeScale: 1, battleData: sim });
+  const swapped = stub.calls.battleCreations[0].opts.battleData;
+  const attr = swapped.leftTeam.team[0].attribute;
+  assert.equal(typeof attr.forEach, "function"); // Map 形态
+  assert.equal(attr.size, 2);
+  assert.equal(attr.get(53), 0.35); // 数字 key
+  assert.equal(attr.get(57), 0.4);
 });
 
 test("nightmareRealSim: 回放旁路——mode37 合成帧跳过 restorePlaybackMemory，官方回放不受影响", () => {

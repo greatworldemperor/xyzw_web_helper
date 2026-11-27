@@ -50,7 +50,7 @@
   "use strict"
 
   var STORAGE_KEY = "xyzwGameTweaks"
-  var VERSION = "20261124.15"
+  var VERSION = "20261124.16"
   var MODULE_POLL_INTERVAL = 500
   var MODULE_POLL_MAX = 120 // 500ms * 120 = 60s
 
@@ -690,6 +690,23 @@
   // mode 14→37 + id 换新 + reroll seed + result 清空，再按 heroId 回填真实属性。
   // 客户端引擎的 mode37 规则完整存在（真实战斗就是本地 Passthrough 跑的），boss 数值由
   // 本地怪物表按占位怪 id+level 解析（真实战斗同机制），因此无需任何真实战斗缓存即可合成。
+  // Map 归一化：引擎的属性组件对 attribute/enchantMap 调 .forEach（要求 Map）。
+  // PKRoom 类型化数据的字段形态与 NMExt 不同（可能是普通对象）→ 合成时统一转 Map。
+  // key 用数字（对齐 BON int-key 约定）；已是 Map 则原样返回。
+  function toAttrMap(v) {
+    if (typeof Map === "function" && v instanceof Map) return v
+    var m = new Map()
+    if (v && typeof v === "object") {
+      var keys = Object.keys(v)
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i]
+        var nk = isFinite(Number(k)) ? Number(k) : k
+        m.set(nk, v[k])
+      }
+    }
+    return m
+  }
+
   function buildNightmareSyntheticBattle(simBd) {
     var clone = deepClonePreserveProto(simBd)
     try {
@@ -718,6 +735,24 @@
     var enrichStat = { enriched: 0, total: 0 }
     if (cfg.nightmareRealSim.enrichAttributes) {
       enrichStat = enrichSyntheticLeftTeam(clone.leftTeam)
+    }
+    // Map 归一化（test8：引擎 this[x].attribute.forEach 要求 Map，普通对象 → TypeError）
+    try {
+      var teamHolders = [clone.leftTeam, clone.rightTeam]
+      for (var hi = 0; hi < teamHolders.length; hi++) {
+        var holder = teamHolders[hi]
+        if (!holder) continue
+        var entries = teamEntriesOf(holder.team)
+        for (var ei = 0; ei < entries.length; ei++) {
+          var te = entries[ei]
+          if (!te || typeof te !== "object") continue
+          if ("attribute" in te) te.attribute = toAttrMap(te.attribute)
+          if ("enchantMap" in te) te.enchantMap = toAttrMap(te.enchantMap)
+          if ("quenchInfoMap" in te) te.quenchInfoMap = toAttrMap(te.quenchInfoMap)
+        }
+      }
+    } catch (e) {
+      /* 归一化失败不拦战斗 */
     }
     return { battleData: clone, enrichStat: enrichStat }
   }
