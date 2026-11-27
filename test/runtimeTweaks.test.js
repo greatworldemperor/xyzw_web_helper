@@ -463,7 +463,7 @@ test("nightmareRealSim: mode37 建属性库 → mode14 合成 mode37（reroll + 
   inst.createBattle({ timeScale: 1, battleData: sim });
   const swapped = stub.calls.battleCreations[1].opts.battleData;
   assert.equal(swapped.mode, 37); // mode 14→37
-  assert.equal(swapped.result, null); // 不重播服务端旧结果
+  assert.equal(swapped.result.memoMode, 3); // RequirePassthrough（SceneCreateHelper 直走 Passthrough 分支） // 不重播服务端旧结果
   assert.equal(Number.isInteger(swapped.randomSeed), true); // reroll 新种子
   assert.ok(swapped.randomSeed >= 1000 && swapped.randomSeed <= 9999);
   assert.notEqual(swapped.id, sim.id); // id 必须换新（防 idBattles 缓存命中）
@@ -498,7 +498,7 @@ test("nightmareRealSim: createBattleById 同样命中（服务端 launcher 路�
   inst.createBattleById({ battleData: sim }); // 无 timeScale 也要合成
   const swapped = stub.calls.battleCreations[1].opts.battleData;
   assert.equal(swapped.mode, 37);
-  assert.equal(swapped.result, null);
+  assert.equal(swapped.result.memoMode, 3); // RequirePassthrough（SceneCreateHelper 直走 Passthrough 分支）
   assert.equal(api.status.nightmareSwaps, 1);
 });
 
@@ -537,7 +537,7 @@ test("nightmareRealSim: rerollSeed=false 保留原 seed（同输入可复现，�
   const swapped = stub.calls.battleCreations[0].opts.battleData;
   assert.equal(swapped.mode, 37);
   assert.equal(swapped.randomSeed, 8600); // 保留原 seed
-  assert.equal(swapped.result, null); // result 仍清空，交给引擎重算
+  assert.equal(swapped.result.memoMode, 3); // RequirePassthrough（SceneCreateHelper 直走 Passthrough 分支） // result 仍清空，交给引擎重算
 });
 
 test("nightmareRealSim: 零真实战斗也能合成（属性不回填）；enabled=false 原样放行", () => {
@@ -550,7 +550,7 @@ test("nightmareRealSim: 零真实战斗也能合成（属性不回填）；enabl
   new stubA.ClientBattleLauncher().createBattle({ timeScale: 1, battleData: simA });
   const swappedA = stubA.calls.battleCreations[0].opts.battleData;
   assert.equal(swappedA.mode, 37);
-  assert.equal(swappedA.result, null);
+  assert.equal(swappedA.result.memoMode, 3);
   assert.equal(a.api.status.nightmareSwaps, 1);
   assert.equal(a.api.status.nightmareAttrHeroes, 0);
   // 没有属性库 → attribute 保持空（系统性略弱，但可跑）；fixture 无该键则为 undefined

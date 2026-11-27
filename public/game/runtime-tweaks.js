@@ -50,7 +50,7 @@
   "use strict"
 
   var STORAGE_KEY = "xyzwGameTweaks"
-  var VERSION = "20261124.14"
+  var VERSION = "20261124.15"
   var MODULE_POLL_INTERVAL = 500
   var MODULE_POLL_MAX = 120 // 500ms * 120 = 60s
 
@@ -706,7 +706,12 @@
       }
     }
     try {
-      clone.result = null // 不重播服务端旧结果，交给引擎重算
+      // 🔴 2026-11-27 RE 定稿（TRM 反混淆后读 SceneCreateHelper.create）：
+      // 回放模式由 battleData.result.memoMode 决定（UsePlaybackMode 枚举：
+      // AutoRecord=0/RequireReplay=1/RequireRecord=2/RequirePassthrough=3）。
+      // 旧写法 result=null → SceneCreateHelper 读 i.memoMode 直接 TypeError → create 中止 → 空战场。
+      // 正解：result={memoMode:3} → switch 直走 RequirePassthrough 分支 → 引擎本地实时演算并渲染。
+      clone.result = { memoMode: 3 } // RequirePassthrough
     } catch (e) {
       /* 忽略 */
     }
