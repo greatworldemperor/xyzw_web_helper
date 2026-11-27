@@ -23,7 +23,7 @@
  *     🔴 合成改写结论（2026-11-25 failed 抓包实证）：PKRoom 战斗场景由 memos 回放驱动
  *     （battleData.result.memos → Playback header → 帧回放）；把 mode14 改写成 mode37 合成帧
  *     （result 清空无 memos）→ 回放头解析静默失败 → 战场双方都不出场（空战场）。
- *     ⇒ mode37 合成拆为独立开关 syntheticSwap（默认 false），默认放行官方 mode14 回放。
+ *     ⇒ mode37 合成拆为独立开关 syntheticSwap；v14（回放旁路就位后）默认 true。
  *     真实规则模拟走 scripts/模拟对战.js（无头引擎 mode37，不经 PKRoom 场景）。
  *     保留并默认开启的部分：
  *       ① 房名过滤修复（safeRoomName）：官方默认房名 <角色名>的队伍，角色名撞敏感词
@@ -50,7 +50,7 @@
   "use strict"
 
   var STORAGE_KEY = "xyzwGameTweaks"
-  var VERSION = "20261124.13"
+  var VERSION = "20261124.14"
   var MODULE_POLL_INTERVAL = 500
   var MODULE_POLL_MAX = 120 // 500ms * 120 = 60s
 
@@ -85,12 +85,12 @@
       nightmareRealSim: {
         // 十殿(星级挑战)内置模拟战斗（见文件头注释 4）
         enabled: true,
-        // 🔴 mode37 合成改写：**已证实与 PKRoom 回放管线不兼容，默认关闭**。
-        // PKRoom 战斗场景由 memos 回放驱动（battleData.result.memos → Playback header → 帧回放）；
-        // 合成改写清了 result/memos → 回放头解析静默失败 → 战场双方都不出场（2026-11-25 failed
-        // 抓包实证：battle 创建 mode=37 后 INSPECT_PLAYBACK 一行未出，空战场）。真实规则模拟
-        // 请用 scripts/模拟对战.js（无头引擎跑 mode37，不经 PKRoom 场景）。
-        syntheticSwap: false,
+        // 🔴 mode37 合成改写：**默认开启**（2026-11-27 v14）——回放旁路补丁（playback-helpers
+        // .restorePlaybackMemory 对 mode37 返回 null → n.create 白名单不含 37 → RequirePassthrough
+        // → 引擎本地实时演算）已就位，合成帧可正常渲染。要回退官方 mode14 回放：
+        // 在【游戏 iframe 的 console 上下文】跑 __xyzwGameTweaks.write({nightmareRealSim:{syntheticSwap:false}})
+        // （⚠️ DevTools 默认上下文是顶层页面，那里没有 __xyzwGameTweaks）
+        syntheticSwap: true,
         // true = 每场重掷 randomSeed（反复测试看分布）；false = 保留原 seed（同输入可复现，便于对照）
         rerollSeed: true,
         // true = 按 heroId 从真实战斗缓存回填 attribute/speed/enchantMap（打过的英雄=权威属性）

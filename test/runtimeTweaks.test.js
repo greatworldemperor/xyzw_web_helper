@@ -321,7 +321,7 @@ test("normalizeConfig: nightmareRealSim 默认 {enabled,syntheticSwap:false,rero
   const { api } = makeSandbox();
   const def = api.read().nightmareRealSim;
   assert.equal(def.enabled, true);
-  assert.equal(def.syntheticSwap, false); // 🔴 mode37 合成与 PKRoom 回放管线不兼容，默认关
+  assert.equal(def.syntheticSwap, true); // v14 默认开（回放旁路已就位）
   assert.equal(def.rerollSeed, true);
   assert.equal(def.enrichAttributes, true);
   assert.equal(def.safeRoomName, "我的队伍");
@@ -335,12 +335,13 @@ test("normalizeConfig: nightmareRealSim 默认 {enabled,syntheticSwap:false,rero
   // 非法输入不炸、保持默认
   const bad = api._internal.normalizeConfig({ nightmareRealSim: { enabled: "yes" } }).nightmareRealSim;
   assert.equal(bad.enabled, true);
-  assert.equal(bad.syntheticSwap, false);
+  assert.equal(bad.syntheticSwap, true);
   assert.equal(bad.rerollSeed, true);
   assert.equal(bad.enrichAttributes, true);
 });
 
-test("nightmareRealSim: syntheticSwap=false（默认）→ mode14 十殿房原样放行，官方回放不被碰", () => {
+test("nightmareRealSim: syntheticSwap 默认开启 → mode14 被合成；显式 false → 原样放行", () => {
+  // 默认（true）：mode14 被合成
   const stub = makeRequireStub();
   const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
   api.applyNow();
@@ -348,12 +349,27 @@ test("nightmareRealSim: syntheticSwap=false（默认）→ mode14 十殿房原�
   const inst = new stub.ClientBattleLauncher();
   const sim = makeSimBattle(1);
   inst.createBattle({ timeScale: 1, battleData: sim });
-  assert.equal(stub.calls.battleCreations[0].opts.battleData, sim); // 引用原样 = 官方 mode14 回放
-  assert.equal(api.status.nightmareSwaps, 0);
+  assert.equal(stub.calls.battleCreations[0].opts.battleData.mode, 37); // 已合成
+  assert.equal(api.status.nightmareSwaps, 1);
   // mode37 真实战斗的缓存/属性索引仍然工作（纯观测，不受 swap 开关影响）
   inst.createBattle({ timeScale: 1, battleData: makeRealBattle(1) });
   assert.equal(api.status.nightmareCachedBosses.length, 1);
   assert.equal(api.status.nightmareAttrHeroes, 1);
+
+  // 显式 false：原样放行
+  const stub2 = makeRequireStub();
+  const off = makeSandbox({
+    requireFn: stub2.requireFn,
+    storage: {
+      xyzwGameTweaks: JSON.stringify({ nightmareRealSim: { syntheticSwap: false } }),
+    },
+  });
+  off.api.applyNow();
+  off.runIntervals();
+  const sim2 = makeSimBattle(1);
+  new stub2.ClientBattleLauncher().createBattle({ timeScale: 1, battleData: sim2 });
+  assert.equal(stub2.calls.battleCreations[0].opts.battleData, sim2); // 引用原样 = 官方 mode14 回放
+  assert.equal(off.api.status.nightmareSwaps, 0);
 });
 
 test("isNightmareSimBattle: mode14+十殿占位怪命中，普通 PK 队伍/其他 mode 不误伤", () => {
