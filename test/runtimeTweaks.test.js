@@ -730,6 +730,39 @@ test("nightmareRealSim: 房名过滤修复——源码扫描定位 pkroom_create
   assert.equal(created.length, 3);
 });
 
+test("nightmareRealSim: 回放旁路——mode37 合成帧跳过 restorePlaybackMemory，官方回放不受影响", () => {
+  const stub = makeRequireStub();
+  let origCalls = 0;
+  const phModule = {
+    restorePlaybackMemory: function restorePlaybackMemory(bd) {
+      origCalls++;
+      if (bd && bd.result && bd.result.memos) return "played:" + bd.mode;
+      throw new Error("no memos");
+    },
+  };
+  const baseRequire = stub.requireFn;
+  stub.requireFn = (name) => {
+    if (name === "playback-helpers") return phModule;
+    return baseRequire(name);
+  };
+  const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });
+  api.applyNow();
+  runIntervals();
+  assert.equal(api.status.pbFixActive, true);
+
+  // 合成帧：mode37 + 无 memos → 旁路返回 null（orig 不被调）
+  assert.equal(phModule.restorePlaybackMemory({ mode: 37, result: null }), null);
+  assert.equal(origCalls, 0);
+  // 官方回放帧：mode14 + memos → orig 正常执行
+  assert.equal(
+    phModule.restorePlaybackMemory({ mode: 14, result: { memos: [1, 2] } }),
+    "played:14",
+  );
+  assert.equal(origCalls, 1);
+  // 异常兜底：无法识别的帧且 orig 抛错 → 吞掉返回 null
+  assert.equal(phModule.restorePlaybackMemory({ result: null }), null);
+});
+
 test("nightmareRealSim: 回放引导栈探针——console 出现 INSPECT_PLAYBACK 时打印调用栈", () => {
   const stub = makeRequireStub();
   const { api, runIntervals } = makeSandbox({ requireFn: stub.requireFn });

@@ -50,7 +50,7 @@
   "use strict"
 
   var STORAGE_KEY = "xyzwGameTweaks"
-  var VERSION = "20261124.12"
+  var VERSION = "20261124.13"
   var MODULE_POLL_INTERVAL = 500
   var MODULE_POLL_MAX = 120 // 500ms * 120 = 60s
 
@@ -183,6 +183,7 @@
     roomNameFixPatched: 0,
     stackProbeActive: false,
     pdForceActive: false,
+    pbFixActive: false,
   }
 
   // ---------- 安全访问游戏模块加载器 ----------
@@ -480,6 +481,51 @@
     } catch (e) {
       return false
     }
+  }
+
+  // ---------- 3.10) 回放引导旁路（mode37 → Passthrough，RE 定稿 2026-11-27） ----------
+  // test5 栈实锤：TRM 的 playback-helpers.restorePlaybackMemory 解析 memos 回放头
+  // （buffers main/ft2/ft5），n.create 再按白名单 [1,3,4,14,32,33,39,40,41] 决策
+  // Requested/Actual。合成帧（mode37、result=null 无 memos）→ restore 崩 → 空战场。
+  // 补丁：包装 restorePlaybackMemory —— mode37 帧直接返回 null（跳过解析），白名单
+  // 不含 37 → n.create 走 RequirePassthrough/Passthrough → 引擎本地实时演算并渲染。
+  // 真实战斗（mode14 有 memos / mode37 真实挑战）不受影响（走原函数）。
+  function installPlaybackPassthroughFix() {
+    if (status.pbFixActive) return true
+    var ph = requireModule("playback-helpers")
+    if (!ph || typeof ph.restorePlaybackMemory !== "function") return false
+    var orig = ph.restorePlaybackMemory
+    if (orig.__xyzwPbFix) {
+      status.pbFixActive = true
+      return true
+    }
+    var wrapped = function () {
+      try {
+        var a0 = arguments[0]
+        if (a0 && typeof a0 === "object" && Number(a0.mode) === 37) {
+          log("restorePlaybackMemory 旁路：mode37 合成帧跳过回放解析 → Passthrough")
+          return null
+        }
+      } catch (e) {}
+      try {
+        return orig.apply(this, arguments)
+      } catch (e) {
+        warn(
+          "restorePlaybackMemory 异常已吞（交 Passthrough 分支）:",
+          e && String(e && e.message).slice(0, 100),
+        )
+        return null
+      }
+    }
+    wrapped.__xyzwPbFix = true
+    try {
+      ph.restorePlaybackMemory = wrapped
+    } catch (e) {
+      return false
+    }
+    status.pbFixActive = true
+    log("回放引导旁路已装（playback-helpers.restorePlaybackMemory）")
+    return true
   }
 
   // ---------- 4) PVE 战斗加速：hook battle launcher 类原型 ----------
@@ -1114,17 +1160,26 @@
     }, MODULE_POLL_INTERVAL)
   }
 
-  // RE 侦察：require 记录器 + 栈探针（不依赖 LocalStorage/游戏模块，独立装载）
+  // RE 侦察：require 记录器 + 栈探针 + 回放旁路（不依赖 LocalStorage/游戏模块，独立装载）
   var rePolls = 0
   var reTimer = setInterval(function () {
     rePolls++
     var a = installRequireLogger()
     var b = installPlaybackStackProbe()
-    if (a && b) {
+    var c = installPlaybackPassthroughFix()
+    if (a && b && c) {
       clearInterval(reTimer)
-    } else if (rePolls >= MODULE_POLL_MAX) {
+    } else if (rePolls >= MODULE_POLL_MAX * 12) {
       clearInterval(reTimer)
-      warn("RE 侦察装载未完成（require 记录器=" + a + "，栈探针=" + b + "）")
+      warn(
+        "RE 侦察装载未完成（require记录器=" +
+          a +
+          "，栈探针=" +
+          b +
+          "，回放旁路=" +
+          c +
+          "）",
+      )
     }
   }, MODULE_POLL_INTERVAL)
 
