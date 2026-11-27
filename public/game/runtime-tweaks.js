@@ -50,7 +50,7 @@
   "use strict"
 
   var STORAGE_KEY = "xyzwGameTweaks"
-  var VERSION = "20261124.16"
+  var VERSION = "20261124.17"
   var MODULE_POLL_INTERVAL = 500
   var MODULE_POLL_MAX = 120 // 500ms * 120 = 60s
 
@@ -723,12 +723,14 @@
       }
     }
     try {
-      // 🔴 2026-11-27 RE 定稿（TRM 反混淆后读 SceneCreateHelper.create）：
-      // 回放模式由 battleData.result.memoMode 决定（UsePlaybackMode 枚举：
-      // AutoRecord=0/RequireReplay=1/RequireRecord=2/RequirePassthrough=3）。
-      // 旧写法 result=null → SceneCreateHelper 读 i.memoMode 直接 TypeError → create 中止 → 空战场。
-      // 正解：result={memoMode:3} → switch 直走 RequirePassthrough 分支 → 引擎本地实时演算并渲染。
-      clone.result = { memoMode: 3 } // RequirePassthrough
+      // 🔴 2026-11-27 RE 定稿（TRM 反混淆后读 SceneCreateHelper.create + ServerBattleLauncher._create）：
+      // ① 回放模式由 battleData.result.memoMode 决定（UsePlaybackMode：
+      //    AutoRecord=0/RequireReplay=1/RequireRecord=2/RequirePassthrough=3）。
+      //    旧写法 result=null → SceneCreateHelper 读 i.memoMode 直接 TypeError → create 中止 → 空战场。
+      // ② ServerBattleLauncher._create 还读 battleData.result.statistic（Map，皮肤/宠物大招预加载）——
+      //    缺失 → undefined.get(...) → unhandledrejection（test9 实证）。
+      // 正解：result={memoMode:3, statistic:空 Map} → Passthrough 分支 + 预加载空集 → 引擎本地实时演算渲染。
+      clone.result = { memoMode: 3, statistic: new Map() } // RequirePassthrough + 空 statistic
     } catch (e) {
       /* 忽略 */
     }

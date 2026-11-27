@@ -463,7 +463,8 @@ test("nightmareRealSim: mode37 建属性库 → mode14 合成 mode37（reroll + 
   inst.createBattle({ timeScale: 1, battleData: sim });
   const swapped = stub.calls.battleCreations[1].opts.battleData;
   assert.equal(swapped.mode, 37); // mode 14→37
-  assert.equal(swapped.result.memoMode, 3); // RequirePassthrough（SceneCreateHelper 直走 Passthrough 分支） // 不重播服务端旧结果
+  assert.equal(swapped.result.memoMode, 3); // RequirePassthrough（SceneCreateHelper 直走 Passthrough 分支）
+  assert.equal(typeof swapped.result.statistic.forEach, "function"); // statistic Map（_create 预加载块要求） // 不重播服务端旧结果
   assert.equal(Number.isInteger(swapped.randomSeed), true); // reroll 新种子
   assert.ok(swapped.randomSeed >= 1000 && swapped.randomSeed <= 9999);
   assert.notEqual(swapped.id, sim.id); // id 必须换新（防 idBattles 缓存命中）
@@ -499,6 +500,7 @@ test("nightmareRealSim: createBattleById 同样命中（服务端 launcher 路�
   const swapped = stub.calls.battleCreations[1].opts.battleData;
   assert.equal(swapped.mode, 37);
   assert.equal(swapped.result.memoMode, 3); // RequirePassthrough（SceneCreateHelper 直走 Passthrough 分支）
+  assert.equal(typeof swapped.result.statistic.forEach, "function"); // statistic Map（_create 预加载块要求）
   assert.equal(api.status.nightmareSwaps, 1);
 });
 
@@ -537,7 +539,8 @@ test("nightmareRealSim: rerollSeed=false 保留原 seed（同输入可复现，�
   const swapped = stub.calls.battleCreations[0].opts.battleData;
   assert.equal(swapped.mode, 37);
   assert.equal(swapped.randomSeed, 8600); // 保留原 seed
-  assert.equal(swapped.result.memoMode, 3); // RequirePassthrough（SceneCreateHelper 直走 Passthrough 分支） // result 仍清空，交给引擎重算
+  assert.equal(swapped.result.memoMode, 3); // RequirePassthrough（SceneCreateHelper 直走 Passthrough 分支）
+  assert.equal(typeof swapped.result.statistic.forEach, "function"); // statistic Map（_create 预加载块要求） // result 仍清空，交给引擎重算
 });
 
 test("nightmareRealSim: 零真实战斗也能合成（属性不回填）；enabled=false 原样放行", () => {
