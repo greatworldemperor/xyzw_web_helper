@@ -50,7 +50,7 @@
   "use strict"
 
   var STORAGE_KEY = "xyzwGameTweaks"
-  var VERSION = "20261124.17"
+  var VERSION = "20261124.18"
   var MODULE_POLL_INTERVAL = 500
   var MODULE_POLL_MAX = 120 // 500ms * 120 = 60s
 
@@ -990,6 +990,23 @@
           }
           var result = orig.apply(this, arguments)
           try {
+            // 🔴 合成战斗自动 resume（test10 实锤：官方流程 battleStart 后有 c_battleResume
+            // 才开演；合成 passthrough 战斗无人 resume → 永远暂停 → 空战场）。
+            // 600ms/2000ms 双保险，resume 对运行中的战斗是 no-op（幂等）。
+            var rbd = result && result.options && result.options.battleData
+            if (rbd && Number(rbd.mode) === 37 && typeof result.resume === "function") {
+              var delays = [600, 2000]
+              for (var di = 0; di < delays.length; di++) {
+                ;(function (battle, d) {
+                  setTimeout(function () {
+                    try {
+                      battle.resume()
+                      log("合成战斗已自动 resume（+" + d + "ms）")
+                    } catch (e2) {}
+                  }, d)
+                })(result, delays[di])
+              }
+            }
             if (
               result &&
               typeof result === "object" &&
