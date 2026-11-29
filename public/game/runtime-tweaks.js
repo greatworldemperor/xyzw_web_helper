@@ -95,6 +95,9 @@
         //（master 实测：实际打输但演算算赢）。保留服务端 seed + 同帧数据 → 同引擎同规则
         // → 演算结果与真实一致。要看分布时用 write({nightmareRealSim:{rerollSeed:true}})
         rerollSeed: false,
+        // 🔴 模拟战斗倍速（master 2026-11-29 定稿：模拟=星级挑战模拟，研究过程要看清
+        // → 2 倍速；100 倍是周常任务效率档，不适用模拟）
+        simTimeScale: 2,
         // true = 按 heroId 从真实战斗缓存回填 attribute/speed/enchantMap（打过的英雄=权威属性）
         enrichAttributes: true,
         // pkroom_create 房名改写：官方默认房名 = <角色名>的队伍，角色名撞敏感词
@@ -954,6 +957,58 @@
     }
   }
 
+  // 🔴 2026-11-29 模拟战斗跳过按钮挂接：轮询找 btnIgnore（战斗 UI 出现较晚），
+  // 挂 fui_click → timeManager 500 倍快进。__xyzwSkipBattle 标记去重（换场重挂）。
+  function installNightmareSkipHook(battle) {
+    if (typeof window.fgui === "undefined") return
+    var tries = 0
+    var timer = setInterval(function () {
+      tries++
+      if (tries > 80) {
+        clearInterval(timer)
+        return
+      }
+      try {
+        var gr = window.fgui.GRoot.inst
+        if (!gr) return
+        var btn = null
+        var find = function (c, d) {
+          if (btn) return
+          if (c && c instanceof window.fgui.GButton && c.name === "btnIgnore" && c.visible) {
+            btn = c
+            return
+          }
+          if (c && c.numChildren && d < 16) {
+            for (var z = 0; z < c.numChildren; z++) find(c.getChildAt(z), d + 1)
+          }
+        }
+        for (var z = 0; z < gr.numChildren; z++) find(gr.getChildAt(z), 0)
+        if (!btn) return
+        if (btn.__xyzwSkipBattle === battle) {
+          clearInterval(timer)
+          return
+        }
+        btn.__xyzwSkipBattle = battle
+        btn._node.on("fui_click", function () {
+          try {
+            var tm = battle.timeManager
+            if (tm) {
+              tm.tickInterval =
+                ((Number(tm.tickInterval) || 0.03125) * Number(tm.timeScale || 1)) / 500
+              tm.timeScale = 500
+              tm.tickCompensateSpeed = 500
+              log("模拟战斗跳过：500 倍速快进结算")
+            }
+          } catch (e) {}
+        })
+        clearInterval(timer)
+        log("模拟战斗跳过按钮已挂接（btnIgnore）")
+      } catch (e) {
+        /* 轮询异常下一轮再试 */
+      }
+    }, 500)
+  }
+
   function hookBattleLauncherClass(ClassRef, label, speed, excludeModes) {
     if (!ClassRef || !ClassRef.prototype) return false
     var proto = ClassRef.prototype
@@ -1045,19 +1100,20 @@
                         log("合成战斗 startBattle 异常：" + (e3 && e3.message))
                       }
                       battle.resume()
-                      // 🔴 2026-11-29 模拟战斗提速（run101-104 实锤）：
-                      // launcher hook 设的 opts.timeScale 不会传导到 timeManager（实测
-                      // timeManager.timeScale 恒 1、tickInterval=TICK → 演算 30 tick/s +
-                      // 动画 1 倍速，15 回合要数分钟）。直改 timeManager 三参数全量提速
-                      //（timeScale 驱动动画演出 + tickInterval 驱动逻辑 tick，act104 实测
-                      // 12 秒推 9 回合、战斗完整打完出结算）。速度取 cfg.battleSpeed.speed。
+                      // 🔴 2026-11-29 模拟战斗倍速（master 定稿：模拟=星级挑战的模拟，
+                      // 用于研究过程要看清 → 2 倍速；100 倍是周常任务真实战斗的效率档，
+                      // 不适用于模拟）。launcher hook 设的 opts.timeScale 不会传导到
+                      // timeManager（实测恒 1），必须直改 timeManager 三参数：
+                      // timeScale 驱动动画演出 + tickInterval 驱动逻辑 tick。
+                      // act104 实测同机制 x100 → 12 秒推 9 回合打完全场。
                       try {
                         var tm = battle.timeManager
-                        if (tm && speed > 1 && Number(tm.timeScale) !== Number(speed)) {
-                          tm.tickInterval = (Number(tm.tickInterval) || 0.03125) * Number(tm.timeScale || 1) / Number(speed)
-                          tm.timeScale = speed
-                          tm.tickCompensateSpeed = speed
-                          log("合成战斗已提速 timeManager x" + speed)
+                        var simSpeed = Number(cfg.nightmareRealSim.simTimeScale) || 2
+                        if (tm && simSpeed > 1 && Number(tm.timeScale) !== simSpeed) {
+                          tm.tickInterval = (Number(tm.tickInterval) || 0.03125) * Number(tm.timeScale || 1) / simSpeed
+                          tm.timeScale = simSpeed
+                          tm.tickCompensateSpeed = simSpeed
+                          log("模拟战斗已设 " + simSpeed + " 倍速（timeManager）")
                         }
                       } catch (e4) {}
                       log("合成战斗已自动 resume（+" + d + "ms）")
@@ -1066,11 +1122,19 @@
                 })(result, delays[di])
               }
             }
+            // 🔴 跳过按钮挂接（master 2026-11-29：模拟战斗跳过无效）。btnIgnore 的官方
+            // handler 走 quickBattle → timeScale 通道对本战斗不可靠；这里直挂 fui_click
+            // → timeManager 500 倍快进（QUICK_TIME_SCALE 同款值），1-2 秒演算完出结算。
+            // 轮询挂接（战斗 UI 稍后出现），同一按钮换场时重挂（handler 引用当次 battle）。
+            try {
+              installNightmareSkipHook(result)
+            } catch (e5) {}
             if (
               result &&
               typeof result === "object" &&
               "timeScale" in result &&
-              result.timeScale !== speed
+              result.timeScale !== speed &&
+              !(rbd && Number(rbd.mode) === 37)
             ) {
               result.timeScale = speed
             }
