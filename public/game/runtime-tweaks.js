@@ -91,8 +91,10 @@
         // 在【游戏 iframe 的 console 上下文】跑 __xyzwGameTweaks.write({nightmareRealSim:{syntheticSwap:false}})
         // （⚠️ DevTools 默认上下文是顶层页面，那里没有 __xyzwGameTweaks）
         syntheticSwap: true,
-        // true = 每场重掷 randomSeed（反复测试看分布）；false = 保留原 seed（同输入可复现，便于对照）
-        rerollSeed: true,
+        // 🔴 2026-11-29 默认改 false：重掷 seed → 演算结果与服务端真实结果不同
+        //（master 实测：实际打输但演算算赢）。保留服务端 seed + 同帧数据 → 同引擎同规则
+        // → 演算结果与真实一致。要看分布时用 write({nightmareRealSim:{rerollSeed:true}})
+        rerollSeed: false,
         // true = 按 heroId 从真实战斗缓存回填 attribute/speed/enchantMap（打过的英雄=权威属性）
         enrichAttributes: true,
         // pkroom_create 房名改写：官方默认房名 = <角色名>的队伍，角色名撞敏感词
@@ -147,6 +149,21 @@
       raw = null
     }
     var cfg = normalizeConfig(raw)
+    // 🔴 2026-11-29 一次性迁移：旧 localStorage 存有 rerollSeed:true（当时用于看分布），
+    // 重掷 seed → 演算结果与服务端真实结果不同（master 实测打输演算算赢）。
+    // 无迁移标记的旧配置强制 rerollSeed:false 并写回；要重掷用 write 显式开。
+    if (raw && raw.nightmareRealSim && raw.nightmareRealSim.rerollSeed === true && !raw.__seedMigrated) {
+      cfg.rerollSeed = false
+      try {
+        var migrated = normalizeConfig(raw)
+        migrated.rerollSeed = false
+        migrated.__seedMigrated = true
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated))
+        log("配置迁移：rerollSeed → false（演算结果与真实服务端一致）")
+      } catch (e) {
+        /* 迁移失败不拦启动 */
+      }
+    }
     if (PAGE_PARAMS.get("tweaks") === "off") {
       cfg.enabled = false
       log("URL 参数 tweaks=off，本次会话停用")
@@ -1028,6 +1045,21 @@
                         log("合成战斗 startBattle 异常：" + (e3 && e3.message))
                       }
                       battle.resume()
+                      // 🔴 2026-11-29 模拟战斗提速（run101-104 实锤）：
+                      // launcher hook 设的 opts.timeScale 不会传导到 timeManager（实测
+                      // timeManager.timeScale 恒 1、tickInterval=TICK → 演算 30 tick/s +
+                      // 动画 1 倍速，15 回合要数分钟）。直改 timeManager 三参数全量提速
+                      //（timeScale 驱动动画演出 + tickInterval 驱动逻辑 tick，act104 实测
+                      // 12 秒推 9 回合、战斗完整打完出结算）。速度取 cfg.battleSpeed.speed。
+                      try {
+                        var tm = battle.timeManager
+                        if (tm && speed > 1 && Number(tm.timeScale) !== Number(speed)) {
+                          tm.tickInterval = (Number(tm.tickInterval) || 0.03125) * Number(tm.timeScale || 1) / Number(speed)
+                          tm.timeScale = speed
+                          tm.tickCompensateSpeed = speed
+                          log("合成战斗已提速 timeManager x" + speed)
+                        }
+                      } catch (e4) {}
                       log("合成战斗已自动 resume（+" + d + "ms）")
                     } catch (e2) {}
                   }, d)
