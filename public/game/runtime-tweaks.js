@@ -1000,6 +1000,33 @@
                 ;(function (battle, d) {
                   setTimeout(function () {
                     try {
+                      // 🔴 2026-11-29 空战场根因修复（run83-100 实锤链）：
+                      // 真实流程 startBattle 由 launcher-client UI 层调用（引擎 bundle 内无调用点）；
+                      // 合成 passthrough 战斗无人调 → stateMachine 恒 None → CompGameStart 永不添加
+                      // → SystemBattleStart._createActors（遍历 sortMembers 建 hero）不触发
+                      // → BattleEnterSignal 永不 dispatch → 空战场 + curRound 恒 0。
+                      // startBattle → changeState(Start) → CompGameStart → 建 hero → Enter → 推进。
+                      // world-common 的 startBattle 只在 state===None 时 changeState，幂等安全。
+                      try {
+                        var sm = battle.sceneEntity && battle.sceneEntity.stateMachine
+                        if (sm && typeof battle.startBattle === "function") {
+                          battle.startBattle()
+                          log("合成战斗已自动 startBattle（hero 创建触发）")
+                        } else {
+                          log(
+                            "合成战斗 startBattle 跳过：sceneEntity=" +
+                              !!battle.sceneEntity +
+                              " stateMachine=" +
+                              !!sm +
+                              " startBattleFn=" +
+                              typeof battle.startBattle +
+                              " ctor=" +
+                              (battle.constructor && battle.constructor.name),
+                          )
+                        }
+                      } catch (e3) {
+                        log("合成战斗 startBattle 异常：" + (e3 && e3.message))
+                      }
                       battle.resume()
                       log("合成战斗已自动 resume（+" + d + "ms）")
                     } catch (e2) {}
