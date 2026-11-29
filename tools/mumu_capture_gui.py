@@ -24,10 +24,17 @@ import subprocess
 import sys
 import threading
 import time
-import tkinter as tk
-import tkinter.filedialog as tkfiledialog
-import tkinter.scrolledtext as tkscrolled
-import tkinter.ttk as ttk
+
+# tkinter 仅 GUI 需要；CLI 模式在无 tkinter 的 python 上也应可用（2026-11-05）
+try:
+    import tkinter as tk
+    import tkinter.filedialog as tkfiledialog
+    import tkinter.scrolledtext as tkscrolled
+    import tkinter.ttk as ttk
+    TK_OK = True
+except ImportError:
+    TK_OK = False
+
 from datetime import datetime
 
 # ────────────────────────────── 常量 ──────────────────────────────
@@ -792,4 +799,7 @@ if __name__ == "__main__":
     if "--cli" in sys.argv:
         i = sys.argv.index("--cli")
         sys.exit(cli_main(sys.argv[i + 1:]))
+    if not TK_OK:
+        print("当前 python 没有 tkinter，GUI 模式不可用；CLI 请加 --cli connect|start|stop|auto")
+        sys.exit(1)
     gui_main()

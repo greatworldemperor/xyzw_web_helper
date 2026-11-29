@@ -53,6 +53,34 @@
 - ✅ **已修的确定 bug（非 3000070 主因）**：官方 `payload_setbattleteam.battleTeam` 键是 **BON Int 0~4**（`pantao_1101.pcap` s00 #00030），`buildBattleTeamFromPreset` 返回普通对象会编成 String("0"~"4")、body 121B→111B（11-01「命令结构逐字段一致」是被解码后都显示 `{"0":116,…}` 骗了）。已加 `pantaoPlan.toBonIntKeyBattleTeam`（转 `Map(number→number)` 走 `encodeMap`），`PantaoSession.setBattleTeam` 调用；`test/pantaoPlan.test.js` 有官方 121B fixture 逐字节回归 + 3 例。⚠️ 实机证明单独修它不能解 3000070。
 - 🔴 **下一个待验方向（按概率）**：① **登录凭证层** —— master 提供的官方 App bin（`auth/20261108/1794146964097_body`）与 `wechat.bin` 结构差异大：角色级（serverId=9751）、`info` 为 2135 字符串（微信 bin 是 `{encryptCombUser,timestamp,sign}` 对象）、多 `oriPlatform` / `deviceUniqueId`(40字符)、`scene:0`；该 bin 的阵容 `{108,120,116,112,109}` / `weaponId:8` / `petUId:"247-KyX"` 与 10-04 官方成功抓包逐字一致 ⇒ **就是官方成功玩家**。用它在活动窗口跑一次即可一发定性（注意不是「多套 token 鉴权」：authuser 单端点、`p=` 四字段，只是凭证携带的渠道/设备标记不同）。② WS 握手 `Origin: http://xxz-xyzw-new.hortorgames.com`（官方带、Node 内置 WebSocket 不带；实验脚本已备 `--pantao-ws-origin 1`）。③ 角色参赛名单/资格（换号也 3000070，概率偏低）。
   - 工具：`local-data/bin-test/bin-test.mjs --run pantao`（开关见脚本头，含 `--pantao-bfid` / `--pantao-patch-bin` / `--pantao-mapteam` / `--pantao-main-cmd` 等）；固定同一角色做 A/B。主连接不实现布阵命令（直发会超时）。
+
+## 🔴 2026-11-15 活动期实机排查（官方抓包 + 10 组 A/B，结论更新）
+
+抓包：`local-data/captures/xyzw_20261115_201601.pcap*`（MuMu tcpdump 100s，5 条 WS 流）。**s03 与实验是同一战场 `261115:14607`**，官方 `enterbf → payload_setbattleteam(seq=2,ack=1)` 成功；同场还收到别人 `setbattleteamresp` code=0 广播 ⇒ 同一时刻官方客户端能过、我们的协议客户端被 3000070 拒。
+
+| 已排除（活动期实测仍 3000070） | 依据 |
+|---|---|
+| 帧层（body + 信封） | 官方 208B 帧，按 `ack,body,hint,time,seq,cmd` 顺序用生产编码器重建**逐字节一致**；`battleTeam` Int 键已上线 |
+| 首帧口径 / clientVersion | 官方今天仍是 `{hortor,mix,0.36.0-android,...}`，版本周更假设排除；h5→mix 无效 |
+| 登录凭证层 | 官方 App bin（新鲜、一周有效期）改 serverId=9755 后 authuser 200，仍拒 |
+| WS 握手 URL / 请求头 | 今晚官方握手 `?p={四字段}&e=x&sid2=&lang=chinese` + Origin/Pragma/Cache-Control，与我们逐字一致 |
+| authuser HTTP 头 | 官方头 = `O4e-Encoding: lx` + `Dalvik/2.1.0 ... Android 12 PHY110` + `Accept-Encoding: identity`（见 `auth/20261108/1794146964097_header`）；重放后响应 287B→306B 只是编码从明文 BON 变 pl，业务字段仍只有 `{roleToken,roleId}`，布阵仍拒 |
+| 进主城序列 / 算战力 / ack 时序 | 36 帧 init、`hero_calcpowerbyteam` ×3、ack 2→41 全无效；今晚官方 61 帧序列虽多 `mergebox_getinfo`/`hall_getinfo`/`legionwar_*` 等新帧，但 `role_backclaimreward`（进城结算标记）两组都有 ⇒ 未进城不成立 |
+| 独立 `_sys/ack` 回执 | 官方 c2s 有 `{cmd:"_sys/ack",ack,time}` 纯回执帧，我们只在业务帧捎带 ack；补发后仍拒 |
+| 时序 / 票据 / 握手 Origin | 进场即发布阵与官方一致；独立 connId、ws 包注入官方 Origin 均无效 |
+
+⚠️ **唯一未测成的组合**：`官方 authuser 头 + mix 首帧 + 信封顺序 + Map + _sys/ack` 全开 —— 20:30 活动结束（`ended=true`），服务端对 enterbf/setbattleteam 一律回 `12100036 蟠桃大会已结束`，把客户端校验盖住；skip-enter 同样 ⇒ 活动结束后今晚探针不再触发 3000070。**下场开赛第一发必测**。
+
+⇒ **修正（11-15 22:07，master 质疑后复核）**：不能说「协议层不可伪造」。既然应用层明文帧已逐字节一致，服务端能区分的信息仍全在线路上，只是**不在消息体里**：
+  1. `authuser` 走 HTTPS/443，**TLS ClientHello 指纹**（cipher 顺序 / 扩展 / ALPN）不在 HTTP 头里，Node fetch 与 Android OkHttp 完全不同；
+  2. **`roleToken`（128B 加密串）在签发时可能写入客户端标记** —— 今晚用官方头重放，响应体 287B→306B（明文 BON → pl 编码），证明服务端按请求头做了区分处理；
+  3. 🔴 **今晚所有实验 `p=` 里的 roleToken 都是我们自己 authuser（Node fetch）签的**；pcap 里那两个官方 roleToken（172 字符）只做旁观，**从未用来建会话**（票据重放实验只重放了 `sid2`，token 仍是自己的）。
+  4. 今晚 pcap 的 6 个 TLS ClientHello 全是 `thirdwx.qlogo.cn`，无游戏域名握手、无 authuser 明文 ⇒ 官方客户端在抓包窗口用的是**缓存 token**，服务端当时认的是 token 签发时的标记，不是当前 TLS 指纹。
+
+⇒ **下场第一优先级**：开赛抓包抠出官方 `roleToken` + `sid2`，用这两个凭据建战场连接、发已逐字节对齐的 208B 帧。过 ⇒ 标记在 token，自动化只需解决「持续拿到官方 token」（每日从 MuMu 抓一次 / 透明代理自动续）；不过 ⇒ 再查 TLS 指纹层（curl-impersonate / Android 栈发 authuser）。
+⇒ **保底路线一定可行**：透明代理 —— 不改握手与 token，只在官方 App 的 WSS 流里插一帧逐字节对齐的明文；或 runtime 注入让 MuMu App 自己发（`scripts/全自动蟠桃园.js` 有 `sendSetBattleTeam`）。
+
+> 窗口口径修正：正式活动 20:00~20:30。11-15 结束后服务端立刻改回业务错误 `12100036`（与 11-08 结束后仍能测到 3000070 不同），且**重放活动期 `sid2` 票据、覆盖 bfId、skip-enter 全部无效** ⇒ 服务端按当前时间全局拒绝，`3000070` 客户端校验不再触发。**协议层验证必须抓开赛那 30 分钟**，别指望结束后窗口。
 - `payload_startmarch` / `payload_startbattle` 请求体 ✅ 已补全（2026-10-29/11-01 官方模拟器抓包 `pantao_1101.pcap`）：`startmarch {bfId, carId, path:[{x,y}…]}`（逐格路径）、`startbattle {bfId, targetId}`；响应**广播式**（无 resp 匹配，错误信封例外：10000120 目标战斗中 / 10000130 自己战斗中）；`payload_startbattle` **无 3000070 拦截**。
 
 ## 相关源码脚本（协议线索，非主项目封装）
