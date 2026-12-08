@@ -12,6 +12,7 @@
 import { LegionWarSession, buildLegionWarUrl } from "@/utils/legionWarSession";
 import { classifySaltFieldError, detectCaptainPulled, getInviteReadiness, getTeamMemberCids, getUnsettledMembers } from "@/utils/legionWarState";
 import { getStableTokenKey } from "@/utils/token";
+import { createSaltfieldTokenRefresher } from "@/utils/saltfieldTokenRefresh";
 import * as cfg from "@/utils/saltFieldConfig";
 
 /** 战场连接槽位（与批量主连接的 maxActive 分开限流） */
@@ -153,37 +154,61 @@ export function createTasksSaltField(deps) {
     if (battlefieldQueue.active > 0) battlefieldQueue.active--;
   };
 
-  /* -------------------- 队长 token 并行预热 -------------------- */
+  /* -------------------- 队长 token 并行预热（强刷版，对齐批量任务模式） -------------------- */
 
   /**
-   * 批量开跑前并行刷新所有队长的 role token。
+   * 连接前强刷器（master 2026-12-08 指令：盐场探测改为和批量任务一样的模式，
+   * 先刷新 token 再操作）。
    *
-   * ⚠️ 2026-10-10 盐场实跑复盘：role token 是「BIN 导入时留空、首次建连时才按需刷新」
-   * 的惰性策略。不预热的话，每支队伍第一次 ensureConnection 都要在连接关键路径上
-   * 付一次刷新往返（撞 25/min 限流时更慢），而 ensureConnection 的超时倒计时从调用瞬间
-   * 起算，于是每个角色都先「连接超时」再重连连上。预热把这笔开销挪到正式开跑之前。
+   * 🔴 旧链路为什么失效：connectionManager.ensureConnection 建连前调的
+   * tokenStore.ensureTokenAvailable 被 shouldRefreshTokenOnDemand 挡住 ——
+   * token 字段「有值」（哪怕早已过期）就判定可用、跳过刷新 ⇒ role token 分钟级
+   * 过期，探测/执行每个 role 拿旧 token 建连必失败，白吃一轮 15s 握手超时 + 2s 重连。
+   * 批量页（BatchDailyTasks.vue）用的是 attemptTokenRefreshWithResult 强刷
+   * （不看字段值）+ 60s 窗口复用 + 同 token 并发去重，这里对齐同款模式。
+   */
+  const tokenRefresher = createSaltfieldTokenRefresher({
+    tokenStore,
+    addLog,
+    isStopped: () => !!shouldStop?.value,
+  });
+  const refreshTokenBeforeConnection = (tokenId) =>
+    tokenRefresher.refreshTokenBeforeConnection(tokenId);
+
+  /**
+   * 并行强刷一组队长（稳定键 serverId:roleId）的 role token。
    *
-   * @param {Array} teams 队伍清单
+   * ⚠️ 2026-10-10 盐场实跑复盘：不预热的话，每支队伍第一次 ensureConnection 都要在
+   * 连接关键路径上付一次刷新往返（撞 25/min 限流时更慢），而 ensureConnection 的超时
+   * 倒计时从调用瞬间起算，于是每个角色都先「连接超时」再重连连上。预热把这笔开销挪到
+   * 正式开跑之前。
+   * ⚠️ 2026-12-08 追加：预热本身必须用强刷 —— 旧版调 ensureTokenAvailable 被
+   * 「token 字段有值就跳过」挡住，等于空转，预热了个寂寞。
+   *
+   * @param {string[]} keys 队长稳定键清单
+   * @param {string} label 日志前缀
    * @returns {Promise<{total:number, attempted:number, failed:number, elapsedMs:number, skipped:boolean}>}
    */
-  const prewarmLeaderTokens = async (teams) => {
-    const canRefresh = typeof tokenStore?.ensureTokenAvailable === "function";
+  const prewarmTokenKeys = async (keys, label = "队长 token 预热") => {
     const seen = new Set();
     const tokenIds = [];
-    for (const team of teams || []) {
-      const tok = findTokenByKey(team?.leaderKey);
+    for (const key of keys || []) {
+      const tok = findTokenByKey(key);
       const id = tok?.id;
       if (id && !seen.has(id)) {
         seen.add(id);
         tokenIds.push(id);
       }
     }
-    if (!canRefresh || tokenIds.length === 0) {
-      return { total: tokenIds.length, attempted: 0, failed: 0, elapsedMs: 0, skipped: true };
+    if (tokenIds.length === 0) {
+      return { total: 0, attempted: 0, failed: 0, elapsedMs: 0, skipped: true };
     }
 
     const startedAt = Date.now();
-    log(`预热 ${tokenIds.length} 个队长 token（把按需刷新挪到连接关键路径之外）…`, "info");
+    log(
+      `${label}：强刷 ${tokenIds.length} 个 role token（对齐批量任务模式，把刷新挪出连接关键路径）…`,
+      "info",
+    );
 
     // 小并发推进：刷新接口有 25/min 速率限制，别一口气全压上去
     const concurrency = Math.max(1, Number(settings()?.tokenPrewarmConcurrency) || 4);
@@ -197,11 +222,11 @@ export function createTasksSaltField(deps) {
           if (i >= tokenIds.length) return;
           if (shouldStop?.value) return;
           try {
-            await tokenStore.ensureTokenAvailable(tokenIds[i]);
+            await refreshTokenBeforeConnection(tokenIds[i]);
             attempted++;
           } catch (e) {
             failed++;
-            log(`token 预热失败：${e?.message || e}`, "warning");
+            log(`${label}失败：${e?.message || e}`, "warning");
           }
         }
       }),
@@ -209,11 +234,15 @@ export function createTasksSaltField(deps) {
 
     const elapsedMs = Date.now() - startedAt;
     log(
-      `token 预热完成：${attempted}/${tokenIds.length} 已就绪${failed ? `，${failed} 个失败` : ""}，耗时 ${(elapsedMs / 1000).toFixed(1)}s`,
+      `${label}完成：${attempted}/${tokenIds.length} 已就绪${failed ? `，${failed} 个失败` : ""}，耗时 ${(elapsedMs / 1000).toFixed(1)}s`,
       failed ? "warning" : "success",
     );
     return { total: tokenIds.length, attempted, failed, elapsedMs, skipped: false };
   };
+
+  /** 按队伍清单预热队长 token（runSaltFieldTeams 批量开跑前调用） */
+  const prewarmLeaderTokens = (teams) =>
+    prewarmTokenKeys((teams || []).map((t) => t?.leaderKey).filter(Boolean));
 
   /* -------------------- ① 同步角色信息 -------------------- */
 
@@ -233,6 +262,14 @@ export function createTasksSaltField(deps) {
     if (shouldStop) shouldStop.value = false;
 
     log(`=== 开始同步 ${leaderKeys.length} 个队长角色 ===`, "info");
+
+    // 先强刷全部队长 token（并发 4；连接时 60s 窗口内直接复用，不再逐个在关键路径上刷）
+    try {
+      await prewarmTokenKeys(leaderKeys, "同步前队长 token 强刷");
+    } catch (e) {
+      log(`队长 token 强刷异常，按原流程继续：${e?.message || e}`, "warning");
+    }
+
     let ok = 0;
     let failed = 0;
 
@@ -245,6 +282,8 @@ export function createTasksSaltField(deps) {
           if (!token) {
             throw new Error(`该角色不在当前 Token 列表（${leaderKey}），请先到 Token 管理导入该角色`);
           }
+          // 对齐批量任务模式：建连前先确保 token 新鲜（窗口内复用预热结果）
+          await refreshTokenBeforeConnection(token.id);
           await ensureConnection(token.id);
           const role = await loadRoleInfo(tokenStore, token.id);
           if (!role) throw new Error("role_getroleinfo 未返回角色");
@@ -311,6 +350,10 @@ export function createTasksSaltField(deps) {
     const token = findTokenByKey(team.leaderKey);
     if (!token) throw new Error(`队长的角色不在当前 Token 列表: ${team.leaderKey}（先到 Token 管理导入）`);
 
+    // 对齐批量任务模式：role token 分钟级过期，建连前先强刷（60s 窗口内复用）
+    // （放在 try 外：刷新阶段尚未占连接槽位，失败直接冒泡，无需走收尾）
+    await refreshTokenBeforeConnection(token.id);
+
     try {
       await ensureConnection(token.id);
       const role = await loadRoleInfo(tokenStore, token.id);
@@ -355,6 +398,9 @@ export function createTasksSaltField(deps) {
     const token = findTokenByKey(team.leaderKey);
     if (!token) throw new Error(`队长的角色不在当前 Token 列表: ${team.leaderKey}（先到 Token 管理导入）`);
 
+    // 对齐批量任务模式（master 2026-12-08）：role token 分钟级过期，
+    // 建连前先强刷（60s 窗口内复用；无刷新来源的手动 token 维持旧行为）
+    await refreshTokenBeforeConnection(token.id);
     await ensureConnection(token.id);
     const role = await loadRoleInfo(tokenStore, token.id);
     if (!role) throw new Error("role_getroleinfo 未返回角色");
