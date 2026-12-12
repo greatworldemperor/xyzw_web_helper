@@ -142,7 +142,7 @@ export const flexibleTaskGroups = [
     ],
   },
   {
-    // 「临时活动」分组：2026-11-13 起只挂当期「有凤来仪」。
+    // 「临时活动」分组：当期挂「机巧化龙」（2026-12-12 换皮轮换；首期有凤来仪 11-13）。
     // 上一期（盐场赛季淘汰赛助威 10-15 / 周年庆 10-16~10-29）已过期，
     // 分组里 7 个 batchTask 与页面「临时活动」标签页的按钮接线一并摘除；
     // 源码保留（tasksSeasonOutCheer / tasksAnnDaily / tasksAnnBoss / tasksAnnWeek），
@@ -150,7 +150,7 @@ export const flexibleTaskGroups = [
     name: "temporary",
     label: "临时活动",
     tasks: [
-      // 有凤来仪（2026-11-13 抓包实证 local-data/youfenglaiyi/youfenglaiyi.jsonl）：
+      // 机巧化龙（本期抓包 local-data/youfenglaiyi/jiqiaohualong/…12-12…jsonl；首期有凤来仪 youfenglaiyi.jsonl）：
       // 签到/礼包/战令任务/等级奖励/抽奖⇄累计奖 多轮闭环，无额外参数。
       batchTask("batchYoufengAll", "机巧化龙一键全套"),
       // 机巧化龙·收尾（2026-11-19 抓包实证，见 local-data/youfenglaiyi/）：

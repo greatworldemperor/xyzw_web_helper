@@ -974,7 +974,7 @@
               </span>
             </n-tab-pane>
             <n-tab-pane name="temporary" tab="临时活动">
-              <!-- 当期活动：有凤来仪（2026-11-13 抓包接入，actId 前缀 261113x） -->
+              <!-- 当期活动：机巧化龙（2026-12-12 换皮轮换，前缀 261211x；首期有凤来仪 11-13 接入 / 11-19 收尾） -->
               <n-space vertical :size="8">
                 <n-space align="center" :size="8" wrap>
                   <n-button
@@ -9485,7 +9485,7 @@ const {
 const tasksAnnWeek = createTasksAnnWeek(createTaskDeps());
 const { batchAnnWeekReward } = tasksAnnWeek;
 
-// 有凤来仪（临时活动，2026-11-13 抓包实证，见 local-data/youfenglaiyi/）
+// 机巧化龙（临时活动；2026-11-13 首期「有凤来仪」接入，12-12 换皮轮换更新常量，见 local-data/youfenglaiyi/）
 // 一键全套：签到/礼包 → 战令任务 → 等级奖励 → 累计抽奖奖 → 抽奖抽干（多轮闭环）
 const tasksYoufengLaiyi = createTasksYoufengLaiyi(createTaskDeps());
 const { batchYoufengAll } = tasksYoufengLaiyi;
@@ -9986,7 +9986,7 @@ const createFlexibleTaskHandlers = (deps) => ({
   ...createTasksAnnBoss(deps),
   // 周年庆周任务奖励 + 拼图兑换（临时活动分组，2026-10-22 接入）
   ...createTasksAnnWeek(deps),
-  // 有凤来仪（临时活动分组，2026-11-13 接入）
+  // 机巧化龙（临时活动分组；2026-12-12 换皮轮换，首期 2026-11-13 接入）
   ...createTasksYoufengLaiyi(deps),
   // 机巧化龙·收尾（2026-11-19 接入，与原一键全套并存）
   ...createTasksYoufengFinish(deps),
