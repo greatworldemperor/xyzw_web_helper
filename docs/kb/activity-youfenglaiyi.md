@@ -1,10 +1,27 @@
-# L2 · 有凤来仪（临时活动，2026-11-13 接入 / 11-19 收尾）
+# L2 · 机巧化龙（临时活动换皮第 2 期；首期「有凤来仪」2026-11-13 / 11-19 收尾）
 
-> 一键全套：`src/utils/batch/tasksYoufengLaiyi.js`（按钮「有凤来仪·一键全套」，2026-11-13）
-> 收尾：`src/utils/batch/tasksYoufengFinish.js`（按钮「有凤来仪·收尾」，2026-11-19）
-> 抓包：`local-data/youfenglaiyi/youfenglaiyi.jsonl`（89 帧，一键全套）
->   · `local-data/youfenglaiyi/xyzw-runtime-wss-2026-11-19T15-29-30-052Z.jsonl`（107 帧，收尾，SEND 39/39 精确）
-> 测试：`test/youfengLaiyi.test.js` · `test/youfengFinish.test.js`
+> 🔴 **2026-12-12 换皮轮换**：有凤来仪 → 机巧化龙。协议命令集与响应结构完全同构，
+> 按钮名同步改为「机巧化龙·一键全套」「机巧化龙·收尾」，两个模块的常量已更新。
+> 本期证据：`local-data/youfenglaiyi/jiqiaohualong/xyzw-runtime-wss-2026-12-12T10-36-05-343Z.jsonl`
+> （157 帧 / SEND 61，9724服 世界国皇帝-0-130301444，SEND **58/58 逐字节精确、0 失败**）
+>
+> **换皮偏移规律**（下期轮换直接套用）：
+> - 活动 ID **+980**：2611131(战令)→2612111、2611135(签到)→2612115、
+>   2611133(兑换B)→2612113、2611134(礼包)→2612114、2611136(兑换A)→2612116（推测）
+> - goodsId **+98000**：26111341→26121141 ✓实证、261113606→261211606（推测）、
+>   261113302→261211302（推测）
+> - 道具 ID **+4**：5294(积分)→5298、5295(券)→5299、5296(A材料)→5300、5297(B材料)→5301
+> - 累计奖档位**无固定偏移**（每期配置）：68 → 72~82 → 本期 135~138
+> - 🔴 **补签到 `patchDay:1` = 补昨天、`patchDay:0` = 当天**（12-12 实证 master 漏签场景，
+>   抓包顺序先 1 后 0，已签天数 benign 拒绝）⇒ 一键全套签到固定发两条
+> - 战令任务 missionId = actId×100+序号 同构（本期实证领 101~105/142/143）
+
+> 一键全套：`src/utils/batch/tasksYoufengLaiyi.js`（按钮「机巧化龙·一键全套」，2026-11-13 首期接入）
+> 收尾：`src/utils/batch/tasksYoufengFinish.js`（按钮「机巧化龙·收尾」，2026-11-19 首期接入；
+>   本期战令从「单条 261113151」改为**按状态领取**，兑换B 2612113 实证、兑换A 2612116 同构推测）
+> 历史抓包：`local-data/youfenglaiyi/youfenglaiyi.jsonl`（89 帧，首期一键全套）
+>   · `local-data/youfenglaiyi/xyzw-runtime-wss-2026-11-19T15-29-30-052Z.jsonl`（107 帧，首期收尾）
+> 测试：`test/youfengLaiyi.test.js` · `test/youfengFinish.test.js`（已同步本期 ID）
 > UI：批量页「临时活动」tab 两个按钮 + 自由模板「临时活动」分组两个任务；**两者独立并存**。
 > 状态：✅ 已接线；**未实机跑批**，上线前建议单号试跑一次
 

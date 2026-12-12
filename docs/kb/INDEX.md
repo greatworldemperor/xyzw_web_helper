@@ -35,7 +35,7 @@ L0  INDEX.md ← 你在这里（索引 + 路由 + 红线 + 当前状态）
 │   ├─ activity-xiaoyaojin-camp.md     逍遥津 + 营地挑战
 │   ├─ activity-pantao-weirdtower.md   蟠桃 + 怪异塔助力
 │   ├─ activity-anniversary.md         周年庆（每日奖励 + 签到助力 + 闯关打BOSS，2026-10-16/17 临时活动）
-│   ├─ activity-youfenglaiyi.md        有凤来仪（一键全套 + 收尾：累计奖/战令/兑换，2026-11-13 / 11-19 临时活动·当期）
+│   ├─ activity-youfenglaiyi.md        机巧化龙（换皮第2期；一键全套+收尾，首期有凤来仪 11-13/11-19）
 │   └─ activity-misc.md                白玉/预约/黑市/宝箱/竞技场/副本/挂机/答题/推关…全部常驻
 │
 ├─ L2 模块（基础设施）
@@ -67,7 +67,7 @@ L0  INDEX.md ← 你在这里（索引 + 路由 + 红线 + 当前状态）
 | 逍遥津 / 营地挑战 | `activity-xiaoyaojin-camp.md` |
 | 蟠桃 / 怪异塔助力 | `activity-pantao-weirdtower.md` |
 | 周年庆（每日奖励 / 签到助力 / 闯关打BOSS） | `activity-anniversary.md` |
-| 有凤来仪（一键全套 / 收尾：累计奖·战令·兑换，当期临时活动） | `activity-youfenglaiyi.md` |
+| 机巧化龙（一键全套/收尾，换皮第2期；首期有凤来仪） | `activity-youfenglaiyi.md` |
 | 白玉 / 预约 / 黑市 / 宝箱 / 副本 / 挂机 / 答题 / 推关… | `activity-misc.md` |
 | 自动洗练 / 装备淬炼（`equipment_*`、白玉 1022、彩玉 1023） | `ref-protocol-catalog.md` §「装备淬炼 / 自动洗练」 + `04-workflow.md` §3 |
 | Token 导入 / 登录 / 刷新 / 限流 | `module-auth-token.md` |

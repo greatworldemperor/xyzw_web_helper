@@ -1,12 +1,23 @@
 /**
- * 有凤来仪 · 收尾（临时活动批量任务，2026-11-19 抓包接入）
+ * 机巧化龙 · 收尾（临时活动批量任务；2026-11-19 首期「有凤来仪」接入，12-12 换皮更新）
+ *
+ * 🔴 2026-12-12 换皮轮换（有凤来仪 → 机巧化龙）本期证据：
+ * `local-data/youfenglaiyi/jiqiaohualong/xyzw-runtime-wss-2026-12-12T10-36-05-343Z.jsonl`
+ * （157 帧 / SEND 61，9724服 世界国皇帝-0-130301444，SEND **58/58 逐字节精确、0 失败**）
+ * 本期实证变化：战令 actId 2612111；道具 5299(券)/5300(A材料)/5301(B材料)；
+ * 累计奖档位 135~138（抽 24 次后可领）；战令任务**本期领了 101~105/142/143 共 7 条**
+ * （全部 complete>=1 且未领）⇒ 战令段从「单条 261113151」改为**按状态领取**；
+ * 兑换B activityId **2612113 实证**（runtime 埋点 LaborFestivalId），兑换A 2612116 /
+ * 两笔 goodsId 261211606 / 261211302 为**同构推测**（服务端拒绝即 benign 跳过）。
+ *
+ * ── 以下为上期（有凤来仪 11-19）的原始时序证据，供对照 ──
  *
  * 协议证据：`local-data/youfenglaiyi/xyzw-runtime-wss-2026-11-19T15-29-30-052Z.jsonl`
  * （runtime-analysis jsonl 107 帧 / SEND 47，9738服 momo381-1；
  *   skill `xyzw-protocol-re` 全量解码，SEND **39/39 逐字节精确、0 失败**，
  *   另 8 帧是 1 字节明文心跳）
  *
- * ## 抓包实证的收尾时序（master 手动操作，北京时间 15:27:56~15:29:19）
+ * ## 上期抓包实证的收尾时序（master 手动操作，北京时间 15:27:56~15:29:19）
  *
  *   ① 累计抽奖奖 11 档：`activity_claimlotterycumulative {id:72..82 连续}`
  *      每档 = 券 5295 ×1~2 + 材料 5297 ×2~5；id 77/82 额外 1013 ×5
@@ -27,19 +38,19 @@
  * 抓包里 `fight_endlevel` 带 32 位 `outputCode`（本地战斗模拟结果）且**先于**
  * `fight_startlevel`，意味着当前关 battleData 在抓包窗口外、拿不到；
  * 项目虽有 `src/utils/pushLevel/` 能合成战报，但顺序对不上且属真实战斗提交，
- * 失败会卡进度。本按钮只做 ①②③④⑥⑦⑧ 这些确定性的领奖/兑换/抽奖，
- * 打关卡保持手动（按钮文案与日志已注明）。
+ * 失败会卡进度。本期 12-12 抓包同样只有一组 fight（levelId 9070，isFailed:true 也能结算），
+ * 结论不变：打关卡保持手动（按钮文案与日志已注明）。
  *
  * ## 实现口径
  *
- * - 🔴 **新按钮，不动原「有凤来仪·一键全套」**（`tasksYoufengLaiyi.js` 保持原样）。
+ * - 🔴 **独立按钮，不动原「机巧化龙·一键全套」**（`tasksYoufengLaiyi.js` 同批换皮）。
  * - 所有命令与响应映射项目里已注册（`activity_claimlotterycumulative` /
  *   `activity_lottery` / `activity_exchange` / `activity_warorder*`），零协议层改动。
  * - 券/材料余额以服务端 `role.items[itemId].quantity` 绝对快照为准，
  *   起始读一次 `role_getroleinfo`，之后全程用各响应快照纠正。
- * - 累计奖从实证的 **72** 起连续试（不是 68），连续 3 档不可领即停，
- *   已领 id 跨轮累积避免重发；抽奖后重扫（实证 82 是抽奖后解锁的）。
- * - 兑换数量按材料余额算：A = floor(5296/1)，B = floor(5297/5)，
+ * - 累计奖从本期实证的 **135** 起连续试，连续 3 档不可领即停，
+ *   已领 id 跨轮累积避免重发；抽奖后重扫（上期实证 82 是抽奖后解锁的）。
+ * - 兑换数量按材料余额算：A = floor(5300/1)，B = floor(5301/5)，
  *   各有保险丝上限；0 材料就跳过，不发无效帧。
  * - 已领 / 未达成 / 活动未开 / 200020 都算 benign；限流 400340 立即停本账号；
  *   超时/断连走「刷新 Token + 重建 WSS」重发。
@@ -61,31 +72,46 @@ const nowText = () => new Date().toLocaleTimeString();
 const errorText = (error) =>
   String(error?.error || error?.message || error || "");
 
-// ── 常量（抓包实证）────────────────────────────────────────────────────────────
+// ── 常量（抓包实证；2026-12-12 换皮轮换：机巧化龙 → 机巧化龙，见 tasksYoufengLaiyi 头注释）──
 
-/** 战令活动实例 ID / 本期唯一要领的任务序号 51 */
-export const YF_FINISH_WARORDER_ACT_ID = 2611131;
-export const YF_FINISH_MISSION_ID = 261113151;
+/** 战令活动实例 ID / 战令任务按状态领取（complete>=1 且未领，本期实证 101~105/142/143） */
+export const YF_FINISH_WARORDER_ACT_ID = 2612111;
+/** 战令任务序号全集（每日 01~05 + 周 41~59），按 complete/taskClaimed 过滤 */
+export const YF_FINISH_MISSION_SEQS = Object.freeze([
+  1, 2, 3, 4, 5,
+  ...Array.from({ length: 19 }, (_, i) => 41 + i),
+]);
+/** missionId = actId×100 + 序号 */
+export const YF_FINISH_MISSION_IDS = Object.freeze(
+  YF_FINISH_MISSION_SEQS.map((seq) => YF_FINISH_WARORDER_ACT_ID * 100 + seq),
+);
 
-/** 累计抽奖奖：实证起点 72，连续递增；保险丝上界 */
-export const YF_FINISH_CUMULATIVE_START_ID = 72;
-export const YF_FINISH_CUMULATIVE_MAX_ID = 100;
+/** 累计抽奖奖：本期实证 135~138（12-12 抓包，抽 24 次后可领），连续递增；保险丝上界 */
+export const YF_FINISH_CUMULATIVE_START_ID = 135;
+export const YF_FINISH_CUMULATIVE_MAX_ID = 200;
 export const YF_FINISH_CUMULATIVE_STOP_FAILS = 3;
 
-/** 道具 ID：抽奖券 / 兑换B材料 / 兑换A材料 */
-export const YF_FINISH_TICKET_ITEM_ID = 5295;
-export const YF_FINISH_EXCHANGE_A_ITEM_ID = 5296;
-export const YF_FINISH_EXCHANGE_B_ITEM_ID = 5297;
+/** 道具 ID：抽奖券 / 兑换A材料 / 兑换B材料（本期 5299 / 5300 / 5301，旧期 5295/5296/5297） */
+export const YF_FINISH_TICKET_ITEM_ID = 5299;
+export const YF_FINISH_EXCHANGE_A_ITEM_ID = 5300;
+export const YF_FINISH_EXCHANGE_B_ITEM_ID = 5301;
 
-/** 兑换 A：activityId 2611136 / goodsId 261113606，每份 1×5296 → 10×1023 */
-export const YF_FINISH_EXCHANGE_A_ACTIVITY_ID = 2611136;
-export const YF_FINISH_EXCHANGE_A_GOODS_ID = 261113606;
+/**
+ * 兑换 A：activityId 2612116 / goodsId 261211606 —— ⚠️ **同构推测值，未实证**
+ * （机巧化龙 2611136/261113606 +980/+98000，本期抓包未出现兑换请求）。
+ * 服务端拒绝即 benign 跳过，无损失；拿到实证后更新这里。
+ */
+export const YF_FINISH_EXCHANGE_A_ACTIVITY_ID = 2612116;
+export const YF_FINISH_EXCHANGE_A_GOODS_ID = 261211606;
 export const YF_FINISH_EXCHANGE_A_COST = 1;
 export const YF_FINISH_EXCHANGE_A_MAX_QTY = 20;
 
-/** 兑换 B：activityId 2611133 / goodsId 261113302，每份 5×5297 → 5000×15001 */
-export const YF_FINISH_EXCHANGE_B_ACTIVITY_ID = 2611133;
-export const YF_FINISH_EXCHANGE_B_GOODS_ID = 261113302;
+/**
+ * 兑换 B：activityId **2612113 已实证**（runtime 埋点 `LaborFestivalId:2612113`）；
+ * goodsId 261211302 为同构推测（261113302+98000）。每份 5×5301 → 5000×15001（同构推测）。
+ */
+export const YF_FINISH_EXCHANGE_B_ACTIVITY_ID = 2612113;
+export const YF_FINISH_EXCHANGE_B_GOODS_ID = 261211302;
 export const YF_FINISH_EXCHANGE_B_COST = 5;
 export const YF_FINISH_EXCHANGE_B_MAX_QTY = 20;
 
@@ -94,7 +120,7 @@ export const YF_FINISH_LOTTERY_TEN = 10;
 export const YF_FINISH_MAX_DRAW_REQUESTS = 100;
 const ACTION_DELAY_MS = 350;
 
-/** 累计奖扫描序列：从 72 起连续递增（实证 72~82） */
+/** 累计奖扫描序列：本期从 135 起连续递增（实证 135~138） */
 export function listFinishCumulativeIds(
   start = YF_FINISH_CUMULATIVE_START_ID,
   max = YF_FINISH_CUMULATIVE_MAX_ID,
@@ -253,7 +279,7 @@ export function createTasksYoufengFinish(deps) {
           tokenName,
           "activity_claimlotterycumulative",
           { id },
-          `有凤来仪累计奖 第${id}档`,
+          `机巧化龙累计奖 第${id}档`,
         );
         ctx.claimedCumulativeIds.add(id);
         consecutiveFails = 0;
@@ -307,7 +333,7 @@ export function createTasksYoufengFinish(deps) {
           tokenName,
           "activity_lottery",
           { times },
-          "有凤来仪收尾抽奖",
+          "机巧化龙收尾抽奖",
           10000,
         );
         draws += times;
@@ -335,29 +361,61 @@ export function createTasksYoufengFinish(deps) {
     return draws;
   };
 
-  /** 战令严格重播：只领 151 + 等级奖 1 帧（抓包实证） */
+  /**
+   * 战令：查询 → 按「complete>=1 且未领取」领取达标任务 → 等级奖 1 帧。
+   * 上期是单条 261113151；本期（机巧化龙）抓包实证领了 101~105/142/143 共 7 条，
+   * 全部满足「complete>=1 且未领」⇒ 改为状态驱动，服务端拒绝即 benign 跳过。
+   */
   const claimWarOrder = async (ctx, tokenId, tokenName) => {
+    let snapshot = null;
     try {
-      await send(
+      snapshot = await send(
         tokenId,
         tokenName,
         "activity_warorderget",
         { actId: YF_FINISH_WARORDER_ACT_ID },
-        "有凤来仪战令查询",
+        "机巧化龙战令查询",
       );
-      await sleep(actionDelay());
-      const response = await send(
-        tokenId,
-        tokenName,
-        "activity_warordertaskclaim",
-        { actId: YF_FINISH_WARORDER_ACT_ID, missionId: YF_FINISH_MISSION_ID },
-        "有凤来仪战令任务 51",
-      );
-      ctx.stats.warorderTasks += 1;
-      log(tokenName, `战令任务 51 成功（${rewardText(response)}）`, "success");
-      await sleep(actionDelay());
     } catch (error) {
-      handleError(ctx, tokenName, error, "战令任务 51");
+      handleError(ctx, tokenName, error, "战令查询");
+    }
+    await sleep(actionDelay());
+
+    if (snapshot && !shouldStop.value && !ctx.rateLimited) {
+      const info =
+        snapshot?.activity?.warOrderActivityInfo?.[
+          String(YF_FINISH_WARORDER_ACT_ID)
+        ] || null;
+      const complete = info?.complete || {};
+      const claimed = info?.taskClaimed || {};
+      const claimables = YF_FINISH_MISSION_IDS.filter((missionId) => {
+        const key = String(missionId);
+        if (claimed[key] === true) return false;
+        return Number(complete[key] ?? 0) >= 1;
+      });
+
+      for (const missionId of claimables) {
+        if (shouldStop.value || ctx.rateLimited) break;
+        const seq = String(missionId).slice(-2);
+        try {
+          const response = await send(
+            tokenId,
+            tokenName,
+            "activity_warordertaskclaim",
+            { actId: YF_FINISH_WARORDER_ACT_ID, missionId },
+            `机巧化龙战令任务 ${seq}`,
+          );
+          ctx.stats.warorderTasks += 1;
+          log(
+            tokenName,
+            `战令任务 ${seq} 成功（${rewardText(response)}）`,
+            "success",
+          );
+        } catch (error) {
+          if (handleError(ctx, tokenName, error, `战令任务 ${seq}`)) break;
+        }
+        await sleep(actionDelay());
+      }
     }
 
     if (shouldStop.value || ctx.rateLimited) return;
@@ -367,7 +425,7 @@ export function createTasksYoufengFinish(deps) {
         tokenName,
         "activity_warorderrewardclaim",
         { actId: YF_FINISH_WARORDER_ACT_ID },
-        "有凤来仪战令等级奖",
+        "机巧化龙战令等级奖",
       );
       ctx.stats.warorderLevels += 1;
       updateBalances(ctx, response);
@@ -406,7 +464,7 @@ export function createTasksYoufengFinish(deps) {
           goodsId,
           quantity,
         },
-        `有凤来仪兑换${which}`,
+        `机巧化龙兑换${which}`,
       );
       updateBalances(ctx, response);
       ctx.stats.exchanges += 1;
@@ -487,7 +545,7 @@ export function createTasksYoufengFinish(deps) {
     const s = ctx.stats;
     log(
       tokenName,
-      `有凤来仪收尾完成：累计奖 ${s.cumulatives} 档 / 抽奖 ${s.draws} 次 / ` +
+      `机巧化龙收尾完成：累计奖 ${s.cumulatives} 档 / 抽奖 ${s.draws} 次 / ` +
         `战令任务 ${s.warorderTasks} + 等级奖 ${s.warorderLevels} / ` +
         `兑换 ${s.exchanges} 次，余券 ${ctx.ticket}（打关卡请手动）`,
       "success",
@@ -495,7 +553,7 @@ export function createTasksYoufengFinish(deps) {
     return ctx;
   };
 
-  /** 批量：对所有选中账号并发跑「有凤来仪·收尾」 */
+  /** 批量：对所有选中账号并发跑「机巧化龙·收尾」 */
   const batchYoufengFinish = async () => {
     if (selectedTokens.value.length === 0) {
       message.warning("请先选择账号");
@@ -518,7 +576,7 @@ export function createTasksYoufengFinish(deps) {
       try {
         addLog({
           time: nowText(),
-          message: `=== 开始「有凤来仪·收尾」: ${tokenName} ===`,
+          message: `=== 开始「机巧化龙·收尾」: ${tokenName} ===`,
           type: "info",
         });
 
@@ -527,7 +585,7 @@ export function createTasksYoufengFinish(deps) {
         tokenStatus.value[tokenId] = ctx.hardFailed ? "failed" : "completed";
       } catch (error) {
         tokenStatus.value[tokenId] = "failed";
-        log(tokenName, `有凤来仪收尾失败：${errorText(error)}`, "error");
+        log(tokenName, `机巧化龙收尾失败：${errorText(error)}`, "error");
       } finally {
         tokenStore.closeWebSocketConnection(tokenId);
         releaseConnectionSlot();
@@ -544,7 +602,7 @@ export function createTasksYoufengFinish(deps) {
     currentRunningTokenId.value = null;
     isRunning.value = false;
     shouldStop.value = false;
-    message.success("有凤来仪收尾结束（打关卡请手动）");
+    message.success("机巧化龙收尾结束（打关卡请手动）");
   };
 
   return { batchYoufengFinish };

@@ -983,7 +983,7 @@
                     @click="batchYoufengAll"
                     :disabled="isRunning || selectedTokens.length === 0"
                   >
-                    有凤来仪·一键全套
+                    机巧化龙·一键全套
                   </n-button>
                   <n-button
                     size="small"
@@ -991,11 +991,11 @@
                     @click="batchYoufengFinish"
                     :disabled="isRunning || selectedTokens.length === 0"
                   >
-                    有凤来仪·收尾
+                    机巧化龙·收尾
                   </n-button>
                 </n-space>
                 <span class="xiaoyaojin-hint">
-                  有凤来仪（2026-11-13 抓包实证）：对<b>所有选中账号</b>一键跑完
+                  机巧化龙（2026-12-12 换皮轮换，同构抓包实证）：对<b>所有选中账号</b>一键跑完
                   <b>每日签到 + 免费礼包 → 战令任务 → 战令等级奖励 → 累计抽奖奖励 → 抽奖抽干</b>，
                   并按「抽奖推进战令任务 → 解锁等级奖励 → 又产券 → 再抽」<b>多轮循环到零进展</b>。
                   签到得券 5295×10、礼包得券×1；战令任务（每日 01~05 / 周 41~59，只领已达标且未领的）
@@ -1008,7 +1008,7 @@
                   <b>连续 3 档不可领即停</b>；已领档位不再重发，抽奖次数涨上来后下轮还会再试。
                 </span>
                 <span class="xiaoyaojin-hint">
-                  <b>「有凤来仪·收尾」</b>（2026-11-19 抓包实证，与上面一键全套<b>独立并存</b>）：
+                  <b>「机巧化龙·收尾」</b>（2026-11-19 抓包实证，与上面一键全套<b>独立并存</b>）：
                   按实证顺序跑<b>累计奖 72~82 → 抽奖抽干 → 战令任务 51 + 等级奖 → 兑换A(5296→1023) → 抽奖 → 兑换B(5297→15001)</b>。
                   兑换份数按材料余额自动算、无材料跳过；已领档位不重发。
                   <b>打关卡（fight_startlevel/endlevel）不在本按钮内，需手动</b>——
@@ -9490,7 +9490,7 @@ const { batchAnnWeekReward } = tasksAnnWeek;
 const tasksYoufengLaiyi = createTasksYoufengLaiyi(createTaskDeps());
 const { batchYoufengAll } = tasksYoufengLaiyi;
 
-// 有凤来仪·收尾（临时活动，2026-11-19 抓包实证）：
+// 机巧化龙·收尾（临时活动，2026-11-19 抓包实证）：
 // 累计奖72~82/抽奖抽干/战令151/兑换A+B；不含打关卡（需手动）。原一键全套保持不动。
 const tasksYoufengFinish = createTasksYoufengFinish(createTaskDeps());
 const { batchYoufengFinish } = tasksYoufengFinish;
@@ -9988,7 +9988,7 @@ const createFlexibleTaskHandlers = (deps) => ({
   ...createTasksAnnWeek(deps),
   // 有凤来仪（临时活动分组，2026-11-13 接入）
   ...createTasksYoufengLaiyi(deps),
-  // 有凤来仪·收尾（2026-11-19 接入，与原一键全套并存）
+  // 机巧化龙·收尾（2026-11-19 接入，与原一键全套并存）
   ...createTasksYoufengFinish(deps),
   // 批量兑换码（2026-10-17 接入；不进 flexibleTaskGroups，仅页面手动入口）
   ...createTasksRedeemCode(deps),
