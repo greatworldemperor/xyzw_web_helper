@@ -24,14 +24,15 @@
  *   - 2.52.1-5ed3a234cf01a329-wx（11-01~11-08，官方 365 构建真串）。
  *   - 2.53.2-b9f638aa695fb8f0-wx（11-08~11-15，官方 366 构建真串）。
  *   - 2.54.2-9a5227dd24b2eba1-wx（11-15~11-27，官方 367 构建真串）。
- *   - 2.55.2-220bf374b69fe7b5-wx（11-27 起，官方 368 构建真串）：当前。
+ *   - 2.55.2-220bf374b69fe7b5-wx（11-27~12-13，官方 368 构建真串）。
+ *   - 2.58.1-a5c283e87ab50a8c-wx（12-13 起，官方 373 构建真串）：当前。
  *
  * 另：游戏内还有 globalThis.BATTLE_VERSION="7f91491b47"（356/361/363 三代同值 ⇒ 轮换频率低于版本号，
  * 首帧不上报，暂不跟进）。
  *
- * 回退：改回 "2.54.2-9a5227dd24b2eba1-wx" 即恢复 11-15 状态。
+ * 回退：改回 "2.55.2-220bf374b69fe7b5-wx" 即恢复 11-27 状态。
  */
-export const CLIENT_VERSION = "2.55.2-220bf374b69fe7b5-wx";
+export const CLIENT_VERSION = "2.58.1-a5c283e87ab50a8c-wx";
 
 /** 旧版本号（回退/对照用） */
-export const CLIENT_VERSION_PREV = "2.54.2-9a5227dd24b2eba1-wx";
+export const CLIENT_VERSION_PREV = "2.55.2-220bf374b69fe7b5-wx";
