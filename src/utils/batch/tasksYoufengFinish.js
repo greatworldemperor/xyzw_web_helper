@@ -1,5 +1,5 @@
 /**
- * 机巧化龙 · 收尾（临时活动批量任务；2026-11-19 首期「有凤来仪」接入，12-12 换皮更新）
+ * 机巧化龙 · 收尾 + 小号收尾（临时活动批量任务；2026-11-19 首期「有凤来仪」接入，12-12 换皮更新）
  *
  * 🔴 2026-12-12 换皮轮换（有凤来仪 → 机巧化龙）本期证据：
  * `local-data/youfenglaiyi/jiqiaohualong/xyzw-runtime-wss-2026-12-12T10-36-05-343Z.jsonl`
@@ -97,9 +97,8 @@ export const YF_FINISH_EXCHANGE_A_ITEM_ID = 5300;
 export const YF_FINISH_EXCHANGE_B_ITEM_ID = 5301;
 
 /**
- * 兑换 A：activityId 2612116 / goodsId 261211606 —— ⚠️ **同构推测值，未实证**
- * （机巧化龙 2611136/261113606 +980/+98000，本期抓包未出现兑换请求）。
- * 服务端拒绝即 benign 跳过，无损失；拿到实证后更新这里。
+ * 兑换 A：activityId 2612116 / goodsId 261211606 —— ✅ **12-17 抓包实证**
+ * （`quantity:1` → 产出 1023 ×10，耗 5300 ×1；12-12 的同构推测全部命中）。
  */
 export const YF_FINISH_EXCHANGE_A_ACTIVITY_ID = 2612116;
 export const YF_FINISH_EXCHANGE_A_GOODS_ID = 261211606;
@@ -107,13 +106,27 @@ export const YF_FINISH_EXCHANGE_A_COST = 1;
 export const YF_FINISH_EXCHANGE_A_MAX_QTY = 20;
 
 /**
- * 兑换 B：activityId **2612113 已实证**（runtime 埋点 `LaborFestivalId:2612113`）；
- * goodsId 261211302 为同构推测（261113302+98000）。每份 5×5301 → 5000×15001（同构推测）。
+ * 兑换 B：activityId 2612113 / goodsId 261211302 —— ✅ **12-17 抓包实证**
+ * （`quantity:1` → 产出 15001 ×5000，耗 5301 ×5）。
  */
 export const YF_FINISH_EXCHANGE_B_ACTIVITY_ID = 2612113;
 export const YF_FINISH_EXCHANGE_B_GOODS_ID = 261211302;
 export const YF_FINISH_EXCHANGE_B_COST = 5;
 export const YF_FINISH_EXCHANGE_B_MAX_QTY = 20;
+
+/**
+ * 兑换 C：activityId 2612113 / goodsId 261211303 —— ✅ **12-17 抓包实证（新发现）**
+ * （`quantity:1` → 产出 1017 ×1，耗 5301 ×3）。仅「小号收尾」重播使用。
+ */
+export const YF_FINISH_EXCHANGE_C_ACTIVITY_ID = 2612113;
+export const YF_FINISH_EXCHANGE_C_GOODS_ID = 261211303;
+export const YF_FINISH_EXCHANGE_C_COST = 3;
+
+/**
+ * 本期实证战令任务 151（12-17 抓包：`{actId:2612111, missionId:261211151}` → 5298 ×800）。
+ * 仅「小号收尾」重播使用；收尾按钮走状态驱动不需要它。
+ */
+export const YF_FINISH_MISSION_ID_151 = 261211151;
 
 /** 抽奖十连 / 保险丝 */
 export const YF_FINISH_LOTTERY_TEN = 10;
@@ -605,5 +618,177 @@ export function createTasksYoufengFinish(deps) {
     message.success("机巧化龙收尾结束（打关卡请手动）");
   };
 
-  return { batchYoufengFinish };
+  /**
+   * 「小号收尾」：**严格重播** 12-17 抓包（master 手动收尾序列），每个号发一样的帧。
+   *
+   * 实证序列（local-data/youfenglaiyi/jiqiaohualong/xyzw-runtime-wss-2026-12-17…jsonl，
+   * SEND 逐字节复现验证通过）：
+   *   ① warorderget → ② taskclaim{missionId:261211151}（5298×800）
+   *   → ③ warorderrewardclaim（券 5299×1 + 金币 10002×200）
+   *   → ④ lottery{times:1} → ⑤ 兑换A{2612116,261211606,1}（1023×10）
+   *   → ⑥ 兑换B{2612113,261211302,1}（15001×5000）→ ⑦ 兑换C{2612113,261211303,1}（1017×1）
+   *
+   * 已领 / 材料不足 / 未达标服务端 benign 拒绝跳过，无损失；限流立即停本账号。
+   * 🔴 固定 quantity:1 / times:1 —— master 口径「每个号都一样」，不按余额放大。
+   */
+  const runXiaohaoReplay = async (ctx, tokenId, tokenName) => {
+    const steps = [
+      {
+        cmd: "activity_warorderget",
+        body: { actId: YF_FINISH_WARORDER_ACT_ID },
+        label: "战令查询",
+      },
+      {
+        cmd: "activity_warordertaskclaim",
+        body: {
+          actId: YF_FINISH_WARORDER_ACT_ID,
+          missionId: YF_FINISH_MISSION_ID_151,
+        },
+        label: "战令任务151(5298×800)",
+      },
+      {
+        cmd: "activity_warorderrewardclaim",
+        body: { actId: YF_FINISH_WARORDER_ACT_ID },
+        label: "战令等级奖",
+      },
+      {
+        cmd: "activity_lottery",
+        body: { times: 1 },
+        label: "抽奖×1",
+      },
+      {
+        cmd: "activity_exchange",
+        body: {
+          activityId: YF_FINISH_EXCHANGE_A_ACTIVITY_ID,
+          goodsId: YF_FINISH_EXCHANGE_A_GOODS_ID,
+          quantity: 1,
+        },
+        label: "兑换A(1023×10)",
+      },
+      {
+        cmd: "activity_exchange",
+        body: {
+          activityId: YF_FINISH_EXCHANGE_B_ACTIVITY_ID,
+          goodsId: YF_FINISH_EXCHANGE_B_GOODS_ID,
+          quantity: 1,
+        },
+        label: "兑换B(15001×5000)",
+      },
+      {
+        cmd: "activity_exchange",
+        body: {
+          activityId: YF_FINISH_EXCHANGE_C_ACTIVITY_ID,
+          goodsId: YF_FINISH_EXCHANGE_C_GOODS_ID,
+          quantity: 1,
+        },
+        label: "兑换C(1017×1)",
+      },
+    ];
+
+    for (const step of steps) {
+      if (shouldStop.value || ctx.rateLimited) break;
+      try {
+        const response = await send(
+          tokenId,
+          tokenName,
+          step.cmd,
+          step.body,
+          `小号收尾·${step.label}`,
+        );
+        updateBalances(ctx, response);
+        ctx.stats.replay += 1;
+        log(tokenName, `${step.label} 成功（${rewardText(response)}）`, "success");
+      } catch (error) {
+        if (handleError(ctx, tokenName, error, step.label)) break;
+      }
+      await sleep(actionDelay());
+    }
+    return ctx.stats.replay;
+  };
+
+  /** 单账号「小号收尾」：只跑固定重播序列 */
+  const runXiaohaoReplayForToken = async ({ tokenId, token }) => {
+    const tokenName = token?.name || tokenId;
+    const balances = await readBalances(tokenId, tokenName);
+    const ctx = {
+      ...balances,
+      rateLimited: false,
+      hardFailed: false,
+      claimedCumulativeIds: new Set(),
+      stats: {
+        cumulatives: 0,
+        draws: 0,
+        warorderTasks: 0,
+        warorderLevels: 0,
+        exchanges: 0,
+        replay: 0,
+      },
+    };
+
+    log(
+      tokenName,
+      `小号收尾起始：券 ${ctx.ticket} / A材料 ${ctx.materialA} / B材料 ${ctx.materialB}，开始重播 12-17 固定序列`,
+    );
+    await runXiaohaoReplay(ctx, tokenId, tokenName);
+    log(
+      tokenName,
+      `小号收尾完成：${ctx.stats.replay}/7 步成功（被拒/材料不足均正常跳过），余券 ${ctx.ticket}`,
+      "success",
+    );
+    return ctx;
+  };
+
+  /** 批量：对所有选中账号并发跑「小号收尾」固定重播 */
+  const batchYoufengXiaohaoFinish = async () => {
+    if (selectedTokens.value.length === 0) {
+      message.warning("请先选择账号");
+      return;
+    }
+
+    isRunning.value = true;
+    shouldStop.value = false;
+    selectedTokens.value.forEach((id) => {
+      tokenStatus.value[id] = "waiting";
+    });
+
+    const taskPromises = selectedTokens.value.map(async (tokenId) => {
+      if (shouldStop.value) return;
+
+      tokenStatus.value[tokenId] = "running";
+      const token = tokens.value.find((item) => item.id === tokenId);
+      const tokenName = token?.name || tokenId;
+
+      try {
+        addLog({
+          time: nowText(),
+          message: `=== 开始「机巧化龙·小号收尾」: ${tokenName} ===`,
+          type: "info",
+        });
+
+        await ensureConnection(tokenId);
+        const ctx = await runXiaohaoReplayForToken({ tokenId, token });
+        tokenStatus.value[tokenId] = ctx.hardFailed ? "failed" : "completed";
+      } catch (error) {
+        tokenStatus.value[tokenId] = "failed";
+        log(tokenName, `小号收尾失败：${errorText(error)}`, "error");
+      } finally {
+        tokenStore.closeWebSocketConnection(tokenId);
+        releaseConnectionSlot();
+        addLog({
+          time: nowText(),
+          message: `${tokenName} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
+          type: "info",
+        });
+      }
+    });
+
+    await Promise.all(taskPromises);
+
+    currentRunningTokenId.value = null;
+    isRunning.value = false;
+    shouldStop.value = false;
+    message.success("机巧化龙小号收尾结束");
+  };
+
+  return { batchYoufengFinish, batchYoufengXiaohaoFinish };
 }

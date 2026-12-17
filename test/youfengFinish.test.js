@@ -211,3 +211,82 @@ test("收尾一键：累计奖→抽奖→战令状态驱动→兑换A→兑换B
   );
   assert.ok(logs.some((l) => String(l.message).includes("机巧化龙收尾完成")));
 });
+
+test("小号收尾：严格重播 12-17 固定 7 帧，参数逐条核对", async () => {
+  const commands = [];
+  const logs = [];
+
+  const notClaimable = () =>
+    Object.assign(new Error("未达成"), { code: 200020 });
+
+  const tokenStore = {
+    async sendMessageWithPromise(_tokenId, command, body) {
+      commands.push({ command, body });
+      // 战令任务 151 / 兑换成功；其余按命令给空响应
+      if (command === "activity_warordertaskclaim") {
+        if (body.missionId === 261211151) {
+          return { reward: [{ type: 3, itemId: 5298, value: 800 }] };
+        }
+        throw notClaimable();
+      }
+      if (command === "activity_exchange") {
+        const gain = { 261211606: 1023, 261211302: 15001, 261211303: 1017 };
+        return {
+          reward: [{ type: 3, itemId: gain[body.goodsId], value: 10 }],
+        };
+      }
+      if (command === "activity_warorderrewardclaim") {
+        return { reward: [{ type: 3, itemId: 5299, value: 1 }] };
+      }
+      return {};
+    },
+    closeWebSocketConnection() {},
+  };
+
+  const tasks = createTasksYoufengFinish({
+    selectedTokens: { value: ["t1"] },
+    tokens: { value: [{ id: "t1", name: "小号" }] },
+    tokenStatus: { value: {} },
+    isRunning: { value: false },
+    shouldStop: { value: false },
+    ensureConnection: async () => {},
+    releaseConnectionSlot: () => {},
+    connectionQueue: { active: 1 },
+    batchSettings: { maxActive: 1 },
+    reconnectWithFreshToken: async () => {},
+    youfengFinishDelayMs: 0,
+    tokenStore,
+    addLog: (entry) => logs.push(entry),
+    message: { warning() {}, success() {} },
+    currentRunningTokenId: { value: null },
+  });
+
+  await tasks.batchYoufengXiaohaoFinish();
+
+  // 严格重播：7 个业务帧，顺序与参数与 12-17 抓包逐条一致
+  const seq = commands
+    .filter((c) => c.command !== "role_getroleinfo")
+    .map((c) => [c.command, JSON.stringify(c.body)]);
+  assert.deepEqual(seq, [
+    ["activity_warorderget", '{"actId":2612111}'],
+    ["activity_warordertaskclaim", '{"actId":2612111,"missionId":261211151}'],
+    ["activity_warorderrewardclaim", '{"actId":2612111}'],
+    ["activity_lottery", '{"times":1}'],
+    ["activity_exchange", '{"activityId":2612116,"goodsId":261211606,"quantity":1}'],
+    ["activity_exchange", '{"activityId":2612113,"goodsId":261211302,"quantity":1}'],
+    ["activity_exchange", '{"activityId":2612113,"goodsId":261211303,"quantity":1}'],
+  ]);
+  // 12-17 抓包里没有的命令不得出现
+  assert.ok(
+    !commands.some(
+      (c) =>
+        c.command === "activity_claimlotterycumulative" ||
+        c.command === "activity_commonbuygoods" ||
+        c.command === "activity_claimsignreward" ||
+        c.command === "fight_startlevel" ||
+        c.command === "fight_endlevel",
+    ),
+    "小号收尾只重播固定 7 帧",
+  );
+  assert.ok(logs.some((l) => String(l.message).includes("小号收尾完成")));
+});

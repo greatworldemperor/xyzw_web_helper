@@ -993,6 +993,14 @@
                   >
                     机巧化龙·收尾
                   </n-button>
+                  <n-button
+                    size="small"
+                    type="warning"
+                    @click="batchYoufengXiaohaoFinish"
+                    :disabled="isRunning || selectedTokens.length === 0"
+                  >
+                    小号收尾
+                  </n-button>
                 </n-space>
                 <span class="xiaoyaojin-hint">
                   机巧化龙（2026-12-12 换皮轮换，同构抓包实证）：对<b>所有选中账号</b>一键跑完
@@ -1013,6 +1021,14 @@
                   兑换份数按材料余额自动算、无材料跳过；已领档位不重发。
                   <b>打关卡（fight_startlevel/endlevel）不在本按钮内，需手动</b>——
                   它依赖客户端本地生成的 outputCode，无法可靠复现，提交失败会卡进度。
+                </span>
+                <span class="xiaoyaojin-hint">
+                  <b>「小号收尾」</b>（2026-12-17 抓包实证，严格重播固定序列）：
+                  对<b>所有选中账号</b>发完全一样的 7 帧——
+                  战令查询 → 战令任务151(5298×800) → 战令等级奖 → 抽奖×1 →
+                  兑换A(5300×1→1023×10) → 兑换B(5301×5→15001×5000) → 兑换C(5301×3→1017×1)。
+                  已领 / 材料不足 / 未达标<b>自动跳过，无损失</b>；固定 quantity:1 不按余额放大。
+                  与上面两个按钮互不影响，可单独跑。
                 </span>
               </n-space>
               <!-- 上一期临时活动（赛季淘汰赛助威 / 周年庆系列）已过期，2026-11-13 起整块屏蔽：
@@ -9493,7 +9509,7 @@ const { batchYoufengAll } = tasksYoufengLaiyi;
 // 机巧化龙·收尾（临时活动，2026-11-19 抓包实证）：
 // 累计奖72~82/抽奖抽干/战令151/兑换A+B；不含打关卡（需手动）。原一键全套保持不动。
 const tasksYoufengFinish = createTasksYoufengFinish(createTaskDeps());
-const { batchYoufengFinish } = tasksYoufengFinish;
+const { batchYoufengFinish, batchYoufengXiaohaoFinish } = tasksYoufengFinish;
 
 const tasksRedeemCode = createTasksRedeemCode(createTaskDeps());
 const { batchRedeemCodes } = tasksRedeemCode;
