@@ -1197,17 +1197,40 @@ export function createTasksTower(deps) {
             let loop = true;
             let failCount = 0;
 
+            // 残留挑战检测（2026-12-25 实机调试 世界国皇帝@9751）：
+            // getinfo 内层 towerData[type].fighting=true 说明服务器侧有未完成的挑战，
+            // 此时报 200330「无效的ID」的是 towers_start —— 直接 towers_fight 即可继续。
+            const towerStates = towerData?.towerData || {};
+            const towerState = towerStates[type] ?? towerStates[String(type)];
+            if (towerState?.fighting) {
+                needStart = false;
+                addLog({
+                    time: new Date().toLocaleTimeString(),
+                    message: `${token.name} BOSS ${type} 存在进行中的挑战（第 ${towerState.actTowerLv ?? "?"} 层），直接继续战斗`,
+                    type: "info",
+                });
+            }
+
             while (loop && !shouldStop.value) {
                 if (needStart) {
-                    await tokenStore.sendMessageWithPromise(tokenId, "towers_start", { actId: getTowerActId(), towerType: type }, 5000);
-                    // 稍微等待一下
-                    await new Promise(r => setTimeout(r, 500));
+                    try {
+                        await tokenStore.sendMessageWithPromise(tokenId, "towers_start", { actId: getTowerActId(), towerType: type }, 5000);
+                        // 稍微等待一下
+                        await new Promise(r => setTimeout(r, 500));
+                    } catch (startErr) {
+                        // start 失败（含 200330：挑战已在进行中）→ 直接 fight 继续，不中断任务
+                        addLog({
+                            time: new Date().toLocaleTimeString(),
+                            message: `${token.name} BOSS ${type} start 失败（${startErr.message ?? startErr}），改为直接战斗`,
+                            type: "warning",
+                        });
+                    }
                 }
 
                 const fightRes = await tokenStore.sendMessageWithPromise(tokenId, "towers_fight", { actId: getTowerActId(), towerType: type }, 5000);
                 const battleData = fightRes?.battleData;
                 const curHP = battleData?.result?.accept?.ext?.curHP;
-                
+
                 const currentLevel = getTowerLevel(type, levelRewardMap);
 
                 if (curHP === 0) {
@@ -1242,7 +1265,9 @@ export function createTasksTower(deps) {
                         type: "warning",
                      });
 
-                     needStart = true;
+                     // ⚠️ 失败重试绝不能重发 towers_start：挑战仍在进行中（fighting=true），
+                     // 重复 start 必报 200330（实机已证）。直接再 fight 即可。
+                     needStart = false;
                      failCount++;
 
                      if (failCount >= 3) {
@@ -1267,8 +1292,9 @@ export function createTasksTower(deps) {
         });
         let claimCount = 0;
         const claimActId = Number(actId) % 10 === 1 ? Number(actId) + 1 : Number(actId);
+        const CLAIM_LIMIT = 50; // 防御上限：正常靠服务端「领完报错」退出，防异常时无限循环
           try {
-            while (!shouldStop.value) {
+            while (!shouldStop.value && claimCount < CLAIM_LIMIT) {
               await tokenStore.sendMessageWithPromise(
                 tokenId,
                 "activity_startactegame",
@@ -1311,7 +1337,8 @@ export function createTasksTower(deps) {
 
         let errorMessage = error.message;
         if (errorMessage && errorMessage.includes("200330")) {
-           errorMessage = "存在未完成的挑战，需要手动处理";
+           // 服务端原始 hint「无效的ID」：towers_start 打在已有进行中挑战的塔上
+           errorMessage = "挑战状态冲突(200330)：塔上存在进行中的挑战，重跑任务会自动接续";
         }
 
         addLog({

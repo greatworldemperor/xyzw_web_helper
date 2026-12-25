@@ -15,7 +15,13 @@ test("skinChallenge surfaces command failures to the log", async () => {
 
   const tokenStore = {
     async sendMessageWithPromise(_tokenId, command) {
+      // 2026-12-25 修复后口径：
+      // - towers_start 抛错被 try/catch 兜底（打 warning 日志后改为直接战斗，不再中断任务）
+      // - towers_fight 抛错冒泡到顶层 → tokenStatus=failed，错误进日志
       if (command === "towers_start") {
+        throw new Error("服务器错误: 400340 - 未知错误");
+      }
+      if (command === "towers_fight") {
         throw new Error("服务器错误: 400340 - 未知错误");
       }
 
@@ -48,6 +54,83 @@ test("skinChallenge surfaces command failures to the log", async () => {
   assert.equal(tokenStatus.value["token-1"], "failed");
   assert.equal(
     logs.some((entry) => entry.message.includes("400340")),
+    true,
+  );
+});
+
+test("skinChallenge resumes an in-progress tower without re-starting it", async () => {
+  // 2026-12-25 实机结论（世界国皇帝@9751）：塔 fighting=true 时发 towers_start 报
+  // 200330「无效的ID」，直接 towers_fight 可接续。修复后：残留挑战跳过 start 连续 fight。
+  const selectedTokens = { value: ["token-1"] };
+  const tokens = { value: [{ id: "token-1", name: "测试角色" }] };
+  const tokenStatus = { value: {} };
+  const isRunning = { value: false };
+  const shouldStop = { value: false };
+  const currentRunningTokenId = { value: null };
+  const commands = [];
+  let fightCalls = 0;
+  const logs = [];
+
+  const tokenStore = {
+    async sendMessageWithPromise(_tokenId, command, params) {
+      commands.push(command);
+      if (command === "towers_getinfo") {
+        const cleared = fightCalls >= 2;
+        return {
+          towerData: {
+            actId: getTowerActId(),
+            levelRewardMap: cleared ? { 1008: 1 } : {},
+            towerData: {
+              1: { towerType: 1, fighting: !cleared, actTowerLv: 5, winCnt: 4 },
+            },
+          },
+        };
+      }
+      if (command === "towers_start") {
+        throw new Error("服务器错误: 200330 - 无效的ID");
+      }
+      if (command === "towers_fight") {
+        fightCalls++;
+        return {
+          battleData: { result: { accept: { ext: { curHP: 0 } } } },
+        };
+      }
+      // 领奖循环：第 2 次抛错模拟「领完」退出
+      if (command === "activity_startactegame") {
+        if (commands.filter((c) => c === "activity_startactegame").length >= 2) {
+          throw new Error("已领完");
+        }
+        return { ok: true };
+      }
+      return { ok: true };
+    },
+    closeWebSocketConnection() {},
+  };
+
+  const tasks = createTasksTower({
+    selectedTokens,
+    tokens,
+    tokenStatus,
+    isRunning,
+    shouldStop,
+    ensureConnection: async () => {},
+    releaseConnectionSlot: () => {},
+    connectionQueue: { active: 1 },
+    batchSettings: { maxActive: 1 },
+    tokenStore,
+    addLog: (entry) => logs.push(entry),
+    message: { success: () => {} },
+    currentRunningTokenId,
+  });
+
+  await tasks.skinChallenge();
+
+  assert.equal(tokenStatus.value["token-1"], "completed");
+  // 残留挑战（fighting=true）→ 全程不得发出 towers_start
+  assert.equal(commands.includes("towers_start"), false);
+  assert.ok(fightCalls >= 2, "应连续 fight 至通关");
+  assert.equal(
+    logs.some((entry) => entry.message.includes("进行中的挑战")),
     true,
   );
 });

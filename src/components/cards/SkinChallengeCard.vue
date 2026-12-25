@@ -95,6 +95,7 @@ const isActivityValid = computed(() => {
 });
 
 const levelRewardMap = ref({});
+const towerStates = ref({}); // 内层塔状态 map：{"1":{fighting,actTowerLv,...}, ...}
 const dailyFightNum = ref(0); // Mock or real data
 const finishedCount = computed(() => Object.keys(levelRewardMap.value).length);
 
@@ -170,6 +171,7 @@ const getInfo = async () => {
       
       actId.value = data.actId;
       levelRewardMap.value = data.levelRewardMap || {};
+      towerStates.value = data.towerData || {};
       
       console.log('SkinChallenge Info:', {
          actId: data.actId,
@@ -198,35 +200,46 @@ const refreshInfo = async () => {
 
 const challengeSingle = async (type) => {
   if (isFighting.value) return;
-  
+
   isFighting.value = true;
   const tokenId = tokenStore.selectedToken.id;
-  
+
   try {
      message.info(`开始挑战 BOSS ${type}`);
-     
+
      let needStart = true;
      let loop = true;
      let failCount = 0;
-     
+
+     // 残留挑战检测：fighting=true 说明有未完成挑战，直接 fight（start 会报 200330）
+     const st = towerStates.value[type] ?? towerStates.value[String(type)];
+     if (st?.fighting) {
+        needStart = false;
+        message.info(`BOSS ${type} 存在进行中的挑战（第 ${st.actTowerLv ?? "?"} 层），直接继续战斗`);
+     }
+
      while (loop) {
         if (needStart) {
-            await tokenStore.sendMessageWithPromise(tokenId, "towers_start", { actId: getTowerActId(), towerType: type }, 5000);
+            try {
+                await tokenStore.sendMessageWithPromise(tokenId, "towers_start", { actId: getTowerActId(), towerType: type }, 5000);
+            } catch (startErr) {
+                message.warning(`start 失败（${startErr.message ?? startErr}），改为直接战斗`);
+            }
         }
-        
+
         const fightRes = await tokenStore.sendMessageWithPromise(tokenId, "towers_fight", { actId: getTowerActId(), towerType: type }, 5000);
         const battleData = fightRes?.battleData;
         const curHP = battleData?.result?.accept?.ext?.curHP;
-        
+
         if (curHP === 0) {
             // Get current level before updating info (it will be the level just cleared)
             const currentLevel = getTowerLevel(type);
             message.success(`BOSS ${type} 第 ${currentLevel} 层挑战成功`);
-            
-            // 挑战成功，不需要重新 start，直接继续 fight
+
+            // 挑战成功，挑战仍进行中，直接继续 fight
             needStart = false;
             failCount = 0;
-            
+
             // 检查是否通关（需要更新 levelRewardMap）
             await getInfo();
             if (isTowerCleared(type)) {
@@ -239,10 +252,10 @@ const challengeSingle = async (type) => {
         } else {
             const currentLevel = getTowerLevel(type);
             message.warning(`BOSS ${type} 第 ${currentLevel} 层挑战失败`);
-            // 挑战失败，需要重新 start
-            needStart = true;
+            // ⚠️ 失败重试不能重发 towers_start（挑战进行中，重复 start 必报 200330）
+            needStart = false;
             failCount++;
-            
+
             if (failCount >= 3) {
                 message.error(`BOSS ${type} 第 ${currentLevel} 层连续失败 3 次，停止挑战`);
                 loop = false;
