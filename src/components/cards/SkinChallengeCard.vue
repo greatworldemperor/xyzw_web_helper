@@ -265,7 +265,11 @@ const challengeSingle = async (type) => {
         }
      }
   } catch (e) {
-     message.error(`挑战出错: ${e.message}`);
+     if (String(e.message).includes("7900019")) {
+        message.warning("换皮爬塔当期未开启（该号活动未初始化），无法挑战");
+     } else {
+        message.error(`挑战出错: ${e.message}`);
+     }
   } finally {
      isFighting.value = false;
      await getInfo();

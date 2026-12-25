@@ -1094,6 +1094,26 @@ export function createTasksTower(deps) {
         }
 
         let levelRewardMap = towerData.levelRewardMap || {};
+
+        // 活动未开启检测（2026-12-25 诊断 wss-diag + 实机对照）：
+        // 开启号 getinfo 必带 levelRewardMap 字段（有进度=对象，零进度=null）；
+        // 未开启号该字段整体缺失（body 仅 ~600B 极简模板），fight 必报 7900019。
+        // ⚠️ 判据只用「字段缺失」：塔对象内的 pass/monsterMaxHp 做辅助校验不可靠。
+        const towerActivityNotOpen = towerData.levelRewardMap === undefined;
+        if (towerActivityNotOpen) {
+          tokenStatus.value[tokenId] = "completed";
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `${token.name} 换皮爬塔当期未开启（无进度数据），跳过挑战`,
+            type: "warning",
+          });
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `=== ${token.name} 换皮闯关结束 (活动未开启) ===`,
+            type: "info",
+          });
+          return;
+        }
         
         // 计算今日开放的BOSS
         const todayWeekDay = new Date().getDay(); // 0-6 (Sun-Sat)
@@ -1184,6 +1204,8 @@ export function createTasksTower(deps) {
              return;
         }
 
+        let towerNotOpen = false; // 声明在 for 外：中途 7900019 需要跳出全部 BOSS 循环
+
         for (const type of targetTowers) {
             if (shouldStop.value) break;
 
@@ -1227,7 +1249,23 @@ export function createTasksTower(deps) {
                     }
                 }
 
-                const fightRes = await tokenStore.sendMessageWithPromise(tokenId, "towers_fight", { actId: getTowerActId(), towerType: type }, 5000);
+                let fightRes;
+                try {
+                    fightRes = await tokenStore.sendMessageWithPromise(tokenId, "towers_fight", { actId: getTowerActId(), towerType: type }, 5000);
+                } catch (fightErr) {
+                    if (String(fightErr.message ?? fightErr).includes("7900019")) {
+                        // 爬塔没有开启：确定性错误，重试无意义 → 跳过该号所有 BOSS
+                        towerNotOpen = true;
+                        addLog({
+                            time: new Date().toLocaleTimeString(),
+                            message: `${token.name} 换皮爬塔未开启(7900019)，跳过剩余BOSS`,
+                            type: "warning",
+                        });
+                        loop = false;
+                        break;
+                    }
+                    throw fightErr;
+                }
                 const battleData = fightRes?.battleData;
                 const curHP = battleData?.result?.accept?.ext?.curHP;
 
@@ -1282,6 +1320,18 @@ export function createTasksTower(deps) {
                      }
                 }
             }
+
+            if (towerNotOpen) break;
+        }
+
+        if (towerNotOpen) {
+          tokenStatus.value[tokenId] = "completed";
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `=== ${token.name} 换皮闯关结束 (活动未开启，已跳过) ===`,
+            type: "info",
+          });
+          return;
         }
 
         // 闯关结束后循环领取奖励
