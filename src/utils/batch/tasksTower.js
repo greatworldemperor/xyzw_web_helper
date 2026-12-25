@@ -1146,11 +1146,25 @@ export function createTasksTower(deps) {
             message: `${token.name} 周四指定挑战BOSS: ${selectedTargetTowers.length > 0 ? selectedTargetTowers.join(", ") : "未指定(默认全打)"}，检测到需补打BOSS: ${targetTowers.length > 0 ? targetTowers.join(", ") : "无"}`,
             type: "info",
           });
-        } else if (selectedOpenTowers.length === 0 && todayOpenTowers.length > 0) {
+        } else if (
+          selectedTargetTowers.length === 0 &&
+          todayOpenTowers.length > 0
+        ) {
+          // 未指定目标：前6天今日仅开放1个BOSS（即当天BOSS），周四全开 → 默认全打今日开放
           addLog({
             time: new Date().toLocaleTimeString(),
-            message: `${token.name} 未指定换皮目标，默认挑战今日全部开放BOSS: ${targetTowers.length > 0 ? targetTowers.join(", ") : "无"}`,
+            message: `${token.name} 未指定换皮目标，默认挑战今日开放BOSS: ${targetTowers.length > 0 ? targetTowers.join(", ") : "无"}`,
             type: "info",
+          });
+        } else if (
+          selectedTargetTowers.length > 0 &&
+          selectedOpenTowers.length === 0
+        ) {
+          // 明确指定了目标但都不在今日开放列表 → 如实提示，不默认改打
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `${token.name} 指定BOSS ${selectedTargetTowers.join(", ")} 今日均未开放（今日开放: ${todayOpenTowers.join(", ")}），跳过挑战`,
+            type: "warning",
           });
         } else if (targetTowers.length === 0 && selectedOpenTowers.length > 0) {
           addLog({
