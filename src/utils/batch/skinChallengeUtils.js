@@ -30,8 +30,15 @@ export const selectSkinChallengeTargets = (
     normalizeSkinChallengeTargets(selectedTargetTypes),
   );
 
-  return (Array.isArray(openTowerTypes) ? openTowerTypes : []).filter(
-    (towerType) =>
-      selectedTargets.has(Number(towerType)) && !isTowerCleared(towerType),
+  const openUnclearedTypes = (
+    Array.isArray(openTowerTypes) ? openTowerTypes : []
+  ).filter((towerType) => !isTowerCleared(towerType));
+
+  // 未指定目标时默认挑战今日全部开放且未通关的 BOSS（2026-12-25 抓包排障结论：
+  // 旧版空选择返回 [] 导致「未指定今日开放的BOSS，跳过挑战」，一键任务空跑）
+  if (selectedTargets.size === 0) return openUnclearedTypes;
+
+  return openUnclearedTypes.filter((towerType) =>
+    selectedTargets.has(Number(towerType)),
   );
 };

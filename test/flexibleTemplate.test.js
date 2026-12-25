@@ -247,7 +247,7 @@ test("normalization clamps imported settings and rejects invalid options", () =>
   );
 });
 
-test("skin challenge only selects explicitly configured uncleared bosses", () => {
+test("skin challenge falls back to all open bosses when no targets configured", () => {
   assert.deepEqual(defaultSkinChallengeTargets, []);
   assert.deepEqual(normalizeSkinChallengeTargets(["3", 3, 9, 0, 1]), [1, 3]);
 
@@ -259,13 +259,32 @@ test("skin challenge only selects explicitly configured uncleared bosses", () =>
     ),
     [4],
   );
+  // 未指定目标：默认挑战今日全部开放且未通关的 BOSS（2026-12-25 修复空跑）
   assert.deepEqual(
     selectSkinChallengeTargets(
-      [1, 2, 3, 4, 5, 6],
+      [1, 2, 3],
       [],
       () => false,
     ),
-    [],
+    [1, 2, 3],
+  );
+  // 未指定目标时已通关的仍被过滤
+  assert.deepEqual(
+    selectSkinChallengeTargets(
+      [1, 2, 3],
+      [],
+      (towerType) => towerType === 1,
+    ),
+    [2, 3],
+  );
+  // 非法值归一化为空 → 同样走"全打"回退
+  assert.deepEqual(
+    selectSkinChallengeTargets(
+      [5],
+      [9, 0],
+      () => false,
+    ),
+    [5],
   );
 });
 

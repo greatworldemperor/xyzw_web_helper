@@ -1555,7 +1555,7 @@
             />
           </div>
           <div class="setting-item" style="grid-column: 1 / -1">
-            <label class="setting-label">换皮闯关目标（不选则跳过）</label>
+            <label class="setting-label">换皮闯关目标（不选=今日全打）</label>
             <n-checkbox-group v-model:value="currentSettings.skinChallengeTargets">
               <n-space :size="12" :wrap="true">
                 <n-checkbox
@@ -1649,7 +1649,7 @@
             />
           </div>
           <div class="setting-item" style="grid-column: 1 / -1">
-            <label class="setting-label">换皮闯关目标（不选则跳过）</label>
+            <label class="setting-label">换皮闯关目标（不选=今日全打）</label>
             <n-checkbox-group v-model:value="batchTokenSettings.skinChallengeTargets">
               <n-space :size="12" :wrap="true">
                 <n-checkbox
@@ -1880,7 +1880,7 @@
             />
           </div>
           <div class="setting-item" style="grid-column: 1 / -1">
-            <label class="setting-label">换皮闯关目标（不选则跳过）</label>
+            <label class="setting-label">换皮闯关目标（不选=今日全打）</label>
             <n-checkbox-group v-model:value="currentTemplate.skinChallengeTargets">
               <n-space :size="12" :wrap="true">
                 <n-checkbox
@@ -2363,7 +2363,7 @@
             />
           </div>
           <div class="setting-item" style="grid-column: 1 / -1">
-            <label class="setting-label">换皮闯关目标（不选则跳过）</label>
+            <label class="setting-label">换皮闯关目标（不选=今日全打）</label>
             <n-checkbox-group
               v-model:value="flexibleTemplateSettings.skinChallengeTargets"
             >
@@ -7994,7 +7994,7 @@ const describeBatchTokenSettings = () => {
         .filter((o) => targets.includes(o.value))
         .map((o) => o.label)
         .join("、")
-    : "不选（跳过）";
+    : "不选（今日全打）";
   const onOff = (v) => (v ? "开" : "关");
   return (
     `爬塔阵容=${formationLabel(batchTokenSettings.towerFormation)}` +

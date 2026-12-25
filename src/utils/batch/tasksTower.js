@@ -1143,13 +1143,13 @@ export function createTasksTower(deps) {
         if (todayWeekDay === 4) {
           addLog({
             time: new Date().toLocaleTimeString(),
-            message: `${token.name} 周四指定挑战BOSS: ${selectedTargetTowers.length > 0 ? selectedTargetTowers.join(", ") : "无"}，检测到需补打BOSS: ${targetTowers.length > 0 ? targetTowers.join(", ") : "无"}`,
+            message: `${token.name} 周四指定挑战BOSS: ${selectedTargetTowers.length > 0 ? selectedTargetTowers.join(", ") : "未指定(默认全打)"}，检测到需补打BOSS: ${targetTowers.length > 0 ? targetTowers.join(", ") : "无"}`,
             type: "info",
           });
         } else if (selectedOpenTowers.length === 0 && todayOpenTowers.length > 0) {
           addLog({
             time: new Date().toLocaleTimeString(),
-            message: `${token.name} 未指定今日开放的BOSS，跳过挑战`,
+            message: `${token.name} 未指定换皮目标，默认挑战今日全部开放BOSS: ${targetTowers.length > 0 ? targetTowers.join(", ") : "无"}`,
             type: "info",
           });
         } else if (targetTowers.length === 0 && selectedOpenTowers.length > 0) {
