@@ -1095,25 +1095,9 @@ export function createTasksTower(deps) {
 
         let levelRewardMap = towerData.levelRewardMap || {};
 
-        // 活动未开启检测（2026-12-25 诊断 wss-diag + 实机对照）：
-        // 开启号 getinfo 必带 levelRewardMap 字段（有进度=对象，零进度=null）；
-        // 未开启号该字段整体缺失（body 仅 ~600B 极简模板），fight 必报 7900019。
-        // ⚠️ 判据只用「字段缺失」：塔对象内的 pass/monsterMaxHp 做辅助校验不可靠。
-        const towerActivityNotOpen = towerData.levelRewardMap === undefined;
-        if (towerActivityNotOpen) {
-          tokenStatus.value[tokenId] = "completed";
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `${token.name} 换皮爬塔当期未开启（无进度数据），跳过挑战`,
-            type: "warning",
-          });
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `=== ${token.name} 换皮闯关结束 (活动未开启) ===`,
-            type: "info",
-          });
-          return;
-        }
+        // 每日次数（2026-12-25 master 实机确认：输赢都要把每日 10 次打完，每次 fight 有参与奖）
+        const DAILY_TICK_LIMIT = 10;
+        let usedTicks = Number(towerData.todayUseTickCnt) || 0;
         
         // 计算今日开放的BOSS
         const todayWeekDay = new Date().getDay(); // 0-6 (Sun-Sat)
@@ -1204,24 +1188,32 @@ export function createTasksTower(deps) {
              return;
         }
 
-        let towerNotOpen = false; // 声明在 for 外：中途 7900019 需要跳出全部 BOSS 循环
-
         for (const type of targetTowers) {
             if (shouldStop.value) break;
 
+            // 通关判定（levelRewardMap 的 `${type}008` 键）
+            if (isTowerCleared(type, levelRewardMap)) {
+                addLog({
+                    time: new Date().toLocaleTimeString(),
+                    message: `${token.name} BOSS ${type} 已全部通关，跳过`,
+                    type: "info",
+                });
+                continue;
+            }
+
             addLog({
                 time: new Date().toLocaleTimeString(),
-                message: `${token.name} 开始挑战 BOSS ${type}`,
+                message: `${token.name} 开始挑战 BOSS ${type}（今日已用 ${usedTicks}/${DAILY_TICK_LIMIT} 次）`,
                 type: "info",
             });
 
             let needStart = true;
-            let loop = true;
-            let failCount = 0;
+            let towerCleared = false;
+            let noSessionRetries = 0; // 7900019 连续计数（防 start 失败死循环）
 
             // 残留挑战检测（2026-12-25 实机调试 世界国皇帝@9751）：
-            // getinfo 内层 towerData[type].fighting=true 说明服务器侧有未完成的挑战，
-            // 此时报 200330「无效的ID」的是 towers_start —— 直接 towers_fight 即可继续。
+            // getinfo 内层 towerData[type].fighting=true 说明有未完成的挑战局，
+            // 直接 towers_fight 接续（start 会报 200330「无效的ID」）。
             const towerStates = towerData?.towerData || {};
             const towerState = towerStates[type] ?? towerStates[String(type)];
             if (towerState?.fighting) {
@@ -1233,14 +1225,30 @@ export function createTasksTower(deps) {
                 });
             }
 
-            while (loop && !shouldStop.value) {
+            // ⚠️ 核心机制（2026-12-25 master 实机 + 7900019 复盘定案）：
+            // - towers_start 消耗每日次数（todayUseTickCnt +1），开启一局
+            // - fight 赢 → 会话保持，可连续 fight 推层
+            // - fight 输 → 会话关闭（fighting=false），必须重新 start 开新局
+            //   （否则报 7900019「爬塔没有开启」= 没有进行中的会话，非活动未开启）
+            // - 输赢都有参与奖（1001 代币），master 要求打满每日次数而非遇败即停
+            while (
+                !shouldStop.value &&
+                !towerCleared &&
+                usedTicks < DAILY_TICK_LIMIT
+            ) {
                 if (needStart) {
                     try {
-                        await tokenStore.sendMessageWithPromise(tokenId, "towers_start", { actId: getTowerActId(), towerType: type }, 5000);
-                        // 稍微等待一下
+                        const startRes = await tokenStore.sendMessageWithPromise(tokenId, "towers_start", { actId: getTowerActId(), towerType: type }, 5000);
+                        // start 消耗次数：响应里 todayUseTickCnt 已 +1
+                        const startUsed = Number(
+                            (startRes?.towerData ?? startRes)?.todayUseTickCnt,
+                        );
+                        if (Number.isFinite(startUsed) && startUsed > usedTicks) {
+                            usedTicks = startUsed;
+                        }
                         await new Promise(r => setTimeout(r, 500));
                     } catch (startErr) {
-                        // start 失败（含 200330：挑战已在进行中）→ 直接 fight 继续，不中断任务
+                        // start 失败（含 200330：会话已在进行中）→ 直接 fight 继续
                         addLog({
                             time: new Date().toLocaleTimeString(),
                             message: `${token.name} BOSS ${type} start 失败（${startErr.message ?? startErr}），改为直接战斗`,
@@ -1254,18 +1262,29 @@ export function createTasksTower(deps) {
                     fightRes = await tokenStore.sendMessageWithPromise(tokenId, "towers_fight", { actId: getTowerActId(), towerType: type }, 5000);
                 } catch (fightErr) {
                     if (String(fightErr.message ?? fightErr).includes("7900019")) {
-                        // 爬塔没有开启：确定性错误，重试无意义 → 跳过该号所有 BOSS
-                        towerNotOpen = true;
-                        addLog({
-                            time: new Date().toLocaleTimeString(),
-                            message: `${token.name} 换皮爬塔未开启(7900019)，跳过剩余BOSS`,
-                            type: "warning",
-                        });
-                        loop = false;
-                        break;
+                        // 会话没了（上局输后未重新 start 等）→ 补 start 再战
+                        noSessionRetries++;
+                        if (noSessionRetries >= 3) {
+                            addLog({
+                                time: new Date().toLocaleTimeString(),
+                                message: `${token.name} BOSS ${type} 连续 3 次无法开启挑战(7900019)，跳过该 BOSS`,
+                                type: "error",
+                            });
+                            break;
+                        }
+                        needStart = true;
+                        continue;
                     }
                     throw fightErr;
                 }
+                noSessionRetries = 0;
+
+                // fight 响应里的今日次数（start 时消耗，fight 不变）
+                const usedNow = Number(fightRes?.todayUseTickCnt);
+                if (Number.isFinite(usedNow) && usedNow > usedTicks) {
+                    usedTicks = usedNow;
+                }
+
                 const battleData = fightRes?.battleData;
                 const curHP = battleData?.result?.accept?.ext?.curHP;
 
@@ -1279,15 +1298,18 @@ export function createTasksTower(deps) {
                      });
 
                      needStart = false;
-                     failCount = 0;
 
                      // 刷新数据
                      res = await tokenStore.sendMessageWithPromise(tokenId, "towers_getinfo", { actId: getTowerActId() }, 5000);
                      towerData = res.actId ? res : (res.towerData && res.towerData.actId ? res.towerData : res);
                      levelRewardMap = towerData.levelRewardMap || {};
+                     const refreshedUsed = Number(towerData.todayUseTickCnt);
+                     if (Number.isFinite(refreshedUsed) && refreshedUsed > usedTicks) {
+                         usedTicks = refreshedUsed;
+                     }
 
                      if (isTowerCleared(type, levelRewardMap)) {
-                        loop = false;
+                        towerCleared = true;
                         addLog({
                             time: new Date().toLocaleTimeString(),
                             message: `${token.name} BOSS ${type} 全部通关`,
@@ -1299,39 +1321,31 @@ export function createTasksTower(deps) {
                 } else {
                      addLog({
                         time: new Date().toLocaleTimeString(),
-                        message: `${token.name} BOSS ${type} 第 ${currentLevel} 层挑战失败`,
+                        message: `${token.name} BOSS ${type} 第 ${currentLevel} 层挑战失败（今日 ${usedTicks}/${DAILY_TICK_LIMIT}），重新开启挑战`,
                         type: "warning",
                      });
 
-                     // ⚠️ 失败重试绝不能重发 towers_start：挑战仍在进行中（fighting=true），
-                     // 重复 start 必报 200330（实机已证）。直接再 fight 即可。
-                     needStart = false;
-                     failCount++;
-
-                     if (failCount >= 3) {
-                         addLog({
-                            time: new Date().toLocaleTimeString(),
-                            message: `${token.name} BOSS ${type} 连续失败3次，跳过`,
-                            type: "error",
-                         });
-                         loop = false;
-                     } else {
-                        await new Promise(r => setTimeout(r, 1000));
-                     }
+                     // ⚠️ 输了会话已关闭（fighting=false），必须重新 start 开新局；
+                     // 不重发 start 直接再 fight 会报 7900019（实机已证）。
+                     needStart = true;
+                     await new Promise(r => setTimeout(r, 1000));
                 }
             }
 
-            if (towerNotOpen) break;
-        }
-
-        if (towerNotOpen) {
-          tokenStatus.value[tokenId] = "completed";
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `=== ${token.name} 换皮闯关结束 (活动未开启，已跳过) ===`,
-            type: "info",
-          });
-          return;
+            if (towerCleared) {
+                addLog({
+                    time: new Date().toLocaleTimeString(),
+                    message: `=== ${token.name} BOSS ${type} 通关完成 ===`,
+                    type: "success",
+                });
+            } else if (usedTicks >= DAILY_TICK_LIMIT) {
+                addLog({
+                    time: new Date().toLocaleTimeString(),
+                    message: `${token.name} 今日次数已用完（${usedTicks}/${DAILY_TICK_LIMIT}），停止挑战`,
+                    type: "info",
+                });
+                break; // 次数用完，其他 BOSS 也无法再打
+            }
         }
 
         // 闯关结束后循环领取奖励

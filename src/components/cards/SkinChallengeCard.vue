@@ -96,6 +96,7 @@ const isActivityValid = computed(() => {
 
 const levelRewardMap = ref({});
 const towerStates = ref({}); // 内层塔状态 map：{"1":{fighting,actTowerLv,...}, ...}
+const todayUsedTicks = ref(0); // 今日已用挑战次数（外层 todayUseTickCnt）
 const dailyFightNum = ref(0); // Mock or real data
 const finishedCount = computed(() => Object.keys(levelRewardMap.value).length);
 
@@ -172,6 +173,7 @@ const getInfo = async () => {
       actId.value = data.actId;
       levelRewardMap.value = data.levelRewardMap || {};
       towerStates.value = data.towerData || {};
+      todayUsedTicks.value = Number(data.todayUseTickCnt) || 0;
       
       console.log('SkinChallenge Info:', {
          actId: data.actId,
@@ -208,65 +210,80 @@ const challengeSingle = async (type) => {
      message.info(`开始挑战 BOSS ${type}`);
 
      let needStart = true;
-     let loop = true;
-     let failCount = 0;
+     let towerCleared = false;
+     let noSessionRetries = 0; // 7900019 连续计数（防死循环）
+     const DAILY_TICK_LIMIT = 10;
 
-     // 残留挑战检测：fighting=true 说明有未完成挑战，直接 fight（start 会报 200330）
+     // 残留挑战检测：fighting=true 说明有未完成的挑战局，直接 fight（start 会报 200330）
      const st = towerStates.value[type] ?? towerStates.value[String(type)];
      if (st?.fighting) {
         needStart = false;
         message.info(`BOSS ${type} 存在进行中的挑战（第 ${st.actTowerLv ?? "?"} 层），直接继续战斗`);
      }
 
-     while (loop) {
+     // 核心机制：start 消耗每日次数；fight 赢会话保持可连打，输则关闭须重新 start；
+     // 输赢都有参与奖 → 打满每日 10 次才停
+     let usedTicks = Number(todayUsedTicks.value) || 0;
+
+     while (!towerCleared && usedTicks < DAILY_TICK_LIMIT) {
         if (needStart) {
             try {
-                await tokenStore.sendMessageWithPromise(tokenId, "towers_start", { actId: getTowerActId(), towerType: type }, 5000);
+                const startRes = await tokenStore.sendMessageWithPromise(tokenId, "towers_start", { actId: getTowerActId(), towerType: type }, 5000);
+                const startUsed = Number((startRes?.towerData ?? startRes)?.todayUseTickCnt);
+                if (Number.isFinite(startUsed) && startUsed > usedTicks) usedTicks = startUsed;
             } catch (startErr) {
                 message.warning(`start 失败（${startErr.message ?? startErr}），改为直接战斗`);
             }
         }
 
-        const fightRes = await tokenStore.sendMessageWithPromise(tokenId, "towers_fight", { actId: getTowerActId(), towerType: type }, 5000);
+        let fightRes;
+        try {
+            fightRes = await tokenStore.sendMessageWithPromise(tokenId, "towers_fight", { actId: getTowerActId(), towerType: type }, 5000);
+        } catch (fightErr) {
+            if (String(fightErr.message ?? fightErr).includes("7900019")) {
+                noSessionRetries++;
+                if (noSessionRetries >= 3) {
+                    message.error(`BOSS ${type} 连续 3 次无法开启挑战，停止`);
+                    break;
+                }
+                needStart = true; // 会话没了 → 补 start 再战
+                continue;
+            }
+            throw fightErr;
+        }
+        noSessionRetries = 0;
+        const usedNow = Number(fightRes?.todayUseTickCnt);
+        if (Number.isFinite(usedNow) && usedNow > usedTicks) usedTicks = usedNow;
+
         const battleData = fightRes?.battleData;
         const curHP = battleData?.result?.accept?.ext?.curHP;
 
         if (curHP === 0) {
-            // Get current level before updating info (it will be the level just cleared)
             const currentLevel = getTowerLevel(type);
             message.success(`BOSS ${type} 第 ${currentLevel} 层挑战成功`);
 
-            // 挑战成功，挑战仍进行中，直接继续 fight
             needStart = false;
-            failCount = 0;
 
-            // 检查是否通关（需要更新 levelRewardMap）
             await getInfo();
+            const usedRef = Number(todayUsedTicks.value) || 0;
+            if (Number.isFinite(usedRef) && usedRef > usedTicks) usedTicks = usedRef;
             if (isTowerCleared(type)) {
-                loop = false;
+                towerCleared = true;
                 message.success(`BOSS ${type} 已全部通关`);
             } else {
-                // 等待一下避免过快请求
                 await new Promise(r => setTimeout(r, 1000));
             }
         } else {
             const currentLevel = getTowerLevel(type);
-            message.warning(`BOSS ${type} 第 ${currentLevel} 层挑战失败`);
-            // ⚠️ 失败重试不能重发 towers_start（挑战进行中，重复 start 必报 200330）
-            needStart = false;
-            failCount++;
-
-            if (failCount >= 3) {
-                message.error(`BOSS ${type} 第 ${currentLevel} 层连续失败 3 次，停止挑战`);
-                loop = false;
-            } else {
-                await new Promise(r => setTimeout(r, 1000));
-            }
+            message.warning(`BOSS ${type} 第 ${currentLevel} 层挑战失败（今日 ${usedTicks}/${DAILY_TICK_LIMIT}），重新开启挑战`);
+            // 输了会话已关闭，必须重新 start 开新局（直接再 fight 会报 7900019）
+            needStart = true;
+            await new Promise(r => setTimeout(r, 1000));
         }
      }
   } catch (e) {
      if (String(e.message).includes("7900019")) {
-        message.warning("换皮爬塔当期未开启（该号活动未初始化），无法挑战");
+        message.warning("当前没有进行中的挑战，请先开启挑战");
      } else {
         message.error(`挑战出错: ${e.message}`);
      }
